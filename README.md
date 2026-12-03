@@ -20,6 +20,19 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Environment variables
+
+Names only; never commit values. Set them in a local `.env.local` (not tracked) and in the Vercel project settings.
+
+- `OPENROUTER_API_KEY`: OpenRouter API key used to route chat completions.
+- `DATABASE_URL`: Postgres (pgvector) pooled connection string used at runtime.
+- `DATABASE_URL_UNPOOLED`: Postgres direct (non-pooled) connection string used by ingestion and migrations.
+- `UPSTASH_REDIS_REST_URL`: Upstash Redis REST URL used for per-IP rate limiting.
+- `UPSTASH_REDIS_REST_TOKEN`: Upstash Redis REST token used for per-IP rate limiting.
+- `LANGFUSE_PUBLIC_KEY`: Langfuse public key for tracing.
+- `LANGFUSE_SECRET_KEY`: Langfuse secret key for tracing.
+- `LANGFUSE_BASE_URL`: Langfuse API base URL (region host).
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
