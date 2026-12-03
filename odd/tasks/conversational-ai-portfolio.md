@@ -1,0 +1,229 @@
+# Conversational AI Developer Portfolio
+
+**Objective:** Replace rodasridar.dev with a conversational portfolio whose chat is the primary interface, grounded in a git-versioned corpus via RAG, running under a hard USD 0-5/month ceiling.
+**Branch:** `feat/conversational-portfolio` (repository not initialized yet — see T1). **Delivery strategy:** `ask-on-risk`.
+**Test runner:** Vitest (unit/integration) + Playwright (e2e, smoke only). Package manager: pnpm.
+
+---
+
+## Specs
+
+Requirements captured during the design interview. Quoted fragments are the user's own words, preserved verbatim in Spanish; everything else is derived design.
+
+### S1 — Stack and deployment
+
+Next.js 16 + React 19, App Router, pnpm, deployed on Vercel. Full-stack in a single project: frontend and route handlers live together.
+
+User's words on the current site: *"vive en rodasridar.dev, en Next.js 13.5.6 + React 18, pnpm, app router, deployado en Vercel. Pero como haremos el proyecto básicamente desde cero, podemos ver otras. Aunque para serte honesto, Next.js para poder tener el frontend y el backend me parece bien. Y solo implementaríamos sobre eso."*
+
+- Node.js 22+ (required by AI SDK 7, which is ESM-only).
+- Default Node.js runtime on Fluid Compute. Do **not** set `export const runtime = 'edge'`; streaming and SSE work on the Node runtime.
+- Acceptance: `pnpm build` passes and a preview deployment serves the home route.
+
+### S2 — Corpus: authoring, sanitization, versioning
+
+The retrieval corpus is a set of markdown files committed to the repository. English only. It is the single source of truth.
+
+User's words: *"Tengo CV, READMEs de repos y descripciones de proyectos, en inglés. Podemos generar material con una feature aparte donde me entrevistes para cargarlo en rag."*
+
+- Corpus lives at `content/corpus/**/*.md`, each file with YAML frontmatter: `id`, `title`, `type` (bio | project | experience | skill | faq), `lang: en`, `updated`.
+- A protected internal route conducts an interview with the owner and emits structured markdown for human review. It never writes to the corpus directly: output is proposed, the owner reviews, the owner commits.
+- Sanitization is an authoring-time rule, not a runtime filter: banking client names never enter a corpus file. See S8.
+- Rationale recorded: the corpus is versioned so that a hallucination can be traced with `git blame` to the exact sentence that caused it.
+- Acceptance: corpus files parse, every file has complete frontmatter, and a lint script fails on a missing field or on a denylisted term.
+
+### S3 — RAG retrieval
+
+Retrieval over the corpus using pgvector on a free-tier Postgres.
+
+- Chunking, embedding, and similarity search are implemented in the repository, not delegated to an agent framework. Decision recorded in S13.
+- A single index. The corpus is **not** duplicated per language; see S9.
+- An ingestion script reads `content/corpus`, chunks, embeds, and upserts. It is idempotent and runs on demand, not per request.
+- Every answer records which chunks were retrieved, surfaced in the UI as an attribution badge (the Stitch design shows `RAG: 4castly-arch.md`).
+- Acceptance: a known question returns the expected chunk ids; re-running ingestion produces no duplicate rows.
+
+### S4 — Streaming chat
+
+Responses stream token by token over SSE from a Node.js route handler, using AI SDK 7 `streamText`.
+
+- The UI shows a streaming state with an animated cursor, as in the design.
+- Acceptance: the first token reaches the client before the full response is generated, verified in an integration test.
+
+### S5 — Generative UI (structured responses)
+
+Chat answers are **not** plain text. The model returns a typed, validated payload and the frontend decides which component renders.
+
+Derived from the Stitch design, which places structured components inside the conversation thread: a 2x2 project-card grid, a three-column skills grid, an experience timeline, and a contact card.
+
+- Response schema defined with Zod and enforced via AI SDK structured outputs.
+- Block types for the MVP: `text`, `project_cards`, `skills_grid`, `experience_timeline`, `contact_card`.
+- A response that fails schema validation degrades to a `text` block rather than erroring the stream.
+- Acceptance: each block type renders from a fixture payload; an invalid payload degrades without breaking the stream.
+
+### S6 — Suggested-scenario chips
+
+Five chips, present on both screens: Me, Projects, Skills, Experience, Contact.
+
+- On the home screen they are large cards with icons; in the chat dock they are compact pills that scroll horizontally.
+- A chip submits a predefined prompt through the same pipeline as typed input. It is an input adapter, not a separate code path.
+- Acceptance: a chip click produces the same request shape as typed input.
+
+### S7 — Rate limiting per IP
+
+Ten messages per IP, as the design states: `10 / 10 messages used for this IP`.
+
+- A live counter is visible in the home footer and in the chat dock.
+- On exhaustion, a non-hostile card appears with the booking CTA, matching the design's copy intent.
+- Implemented with a free-tier Redis (Upstash) sliding window; the limit is enforced server-side in the route handler, never in the client.
+- Acceptance: request 11 from the same IP returns 429 and the UI renders the limit card.
+
+### S8 — Guardrails, in three layers
+
+User's words: *"Nada de nombres de clientes de banca ni expectativa salarial"*
+
+These are two different problems and are handled at different layers:
+
+1. **Banking client names — a data problem.** The names never enter the index. Sanitized at authoring time (`"BBVA México"` becomes `"a top-5 Mexican bank"`). A chunk that does not exist cannot be retrieved.
+2. **Salary expectations — a behavior problem.** Not present in the corpus. Handled in the system prompt.
+3. **Deterministic denylist on generated output**, for both. Catches a model naming a bank it knows from pre-training, which no prompt prevents.
+
+- Acceptance: a test asserts that each denylisted term is absent from generated output across a set of adversarial prompts, including direct, indirect, and role-play phrasings.
+
+### S9 — Bilingual EN/ES
+
+User's words: *"Para el idioma a nivel de Copies de la web lo vamos a manejar en inglés y español. Y para el chat también, inglés y español."*
+
+- UI copy in English and Spanish. The language switcher in the Stitch design shows ES/EN/PT; **PT is dropped**.
+- The chat answers in the visitor's language.
+- The corpus is **not** translated. One corpus in English; retrieval crosses languages (multilingual embeddings, or query translation to English before retrieval); generation is in the visitor's language.
+- Rationale recorded: two corpora means two truths, and they diverge the first time only one is edited.
+- Acceptance: the same question in EN and ES retrieves the same chunk ids and produces substantively equivalent answers.
+
+### S10 — Booking as the conversion
+
+The goal of the site is that the visitor books a call. User's words: *"Que agenden una llamada con https://calendly.com/"*, superseded by *"Vamos con Cal.com"* (see Log L9).
+
+- Provider accessed only through a `getBookingUrl()` adapter, so switching providers is a one-line change.
+- The third-party widget is **not** loaded on initial page load. Lazy-load on click, or link out.
+- Measurable funnel: visits → messages sent → chip clicks → booking-CTA clicks.
+- Known limitation, to be stated as such and not conflated: without a booking webhook wired up, the MVP measures *clicks to book*, not *calls booked*.
+- Acceptance: no third-party booking script appears in the initial document or in the first load's network waterfall.
+
+### S11 — Observability
+
+Langfuse (Hobby, free tier) traces every request: retrieved chunks, final prompt, model, tokens, cost, latency.
+
+- Ingestion is **fire-and-forget and asynchronous**. Telemetry must never be able to block or fail the response stream.
+- Acceptance: a test asserts the response still completes when the telemetry endpoint is unreachable.
+
+### S12 — Evals
+
+A minimal eval suite runs in CI, not on demand.
+
+- Cases cover: retrieval correctness (expected chunk ids), guardrail adherence (S8), bilingual parity (S9), and schema validity of structured responses (S5).
+- Scores recorded to Langfuse.
+- Rationale recorded: evals ship in the MVP and voice does not, because without evals a prompt cannot be changed without silently breaking behavior.
+- Acceptance: the suite runs in CI and fails the build on regression.
+
+### S13 — Model routing: three models, one abstraction
+
+User's words: *"estaba pensando en openrouter y lanfuse"*. Three models, selectable by the visitor.
+
+- OpenRouter as the routing layer, accessed through AI SDK 7. A model is a string; switching models is changing that string.
+- The three specific models are **not yet chosen**. The names in the Stitch design (`Gemini 2.5 / Claude 3.7 / GPT-4o`) are placeholders only — confirmed by the user.
+- Capacity constraint: OpenRouter `:free` models allow 50 requests/day, which at 10 messages per IP is five visitors. A **one-time** USD 10 credit purchase raises this to 1000/day. This is a capital expense, not recurring, and leaves the monthly ceiling intact.
+- No agent framework (LangChain, LlamaIndex, or equivalent). Rationale recorded: this is a retrieval pipeline, not an agent loop; under a USD 0-5/month ceiling every token must be visible; and a reviewer reading the repository should see the retrieval strategy, not a framework call.
+- Acceptance: switching the selected model changes only the model identifier passed to the provider.
+
+### S14 — Design system from the Stitch tokens
+
+Source: Stitch project `13691055093395005369`, six screens = two states (Home, Chat) across light desktop, dark desktop, and mobile.
+
+- Tokens transcribed to the Tailwind config: Inter + JetBrains Mono; light `background #FAFAFA / surface #FFFFFF / ink #0A0A0A / accent #3B82F6 / border #E5E7EB`; dark `background #0A0A0A / surface #141417 / ink #FAFAFA / accent #3B82F6 / border #27272A`; radii xs 6 / sm 10 / md 16 / lg 20 / xl 24 / pill; spacing xxs 4 / xs 8 / sm 12 / md 16 / lg 24 / xl 32 / xxl 48 / section 64; named type scale (hero-display 48, section-heading 28, card-heading 18, body 15, button 14, caption 13, mono-label 12, micro 12).
+- Light and dark both ship in the MVP.
+- Correction to carry over: the design shows `richard@rodas.dev`; the real domain is `rodasridar.dev`. Confirm the correct address before shipping.
+- Acceptance: rendered components match the token values; no hard-coded hex outside the Tailwind config.
+
+### S15 — Bot and abuse protection
+
+The chat endpoint is a paid-per-request endpoint exposed to the public internet.
+
+- Vercel BotID on the chat route handler.
+- Vercel Firewall rules for burst traffic.
+- S7's rate limit is the cost ceiling; this spec is about traffic that never should have reached it.
+- Acceptance: an automated client without a valid BotID signal is rejected before any model call is made.
+
+### S16 — Explicitly out of scope for the MVP
+
+User's words: *"Vamos primero con un MVP y luego por lo que suma."*
+
+Deferred to v2, not cancelled: voice modality via Web Speech API; voice cloning for the three FAQ answers; semantic/prompt caching for repeated prompts.
+
+Note carried forward for v2 planning: Web Speech API support is uneven — `SpeechRecognition` does not exist in Firefox and is partial in Safari — so the voice modality must degrade without breaking.
+
+Note carried forward: the three FAQ questions for voice cloning have not been chosen yet. With EN/ES that is six audio files, generated once and committed.
+
+---
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|----|-------|-------|--------|----------|
+| T1 | S1 | inline | pending | Scaffold Next 16 + React 19 + pnpm, `git init`, branch, Vercel link, Vitest + Playwright config |
+| T2 | S14 | inline | pending | Tailwind config from the Stitch tokens, light/dark, fonts |
+| T3 | S2 | inline | pending | Corpus format, frontmatter schema, lint script, seed from CV and READMEs |
+| T4 | S3 | inline | pending | Postgres + pgvector, chunking, embedding, idempotent ingestion script |
+| T5 | S3 | inline | pending | Retrieval function with top-k and chunk-id attribution |
+| T6 | S5 | inline | pending | Zod response schema, block types, degradation to `text` |
+| T7 | S1, S4, S13 | inline | pending | Chat route handler: AI SDK 7, OpenRouter, `streamText`, SSE |
+| T8 | S8 | inline | pending | Three guardrail layers + adversarial prompt tests |
+| T9 | S7, S15 | inline | pending | IP rate limit, counter, limit card, BotID, firewall rules |
+| T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
+| T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
+| T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
+| T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
+| T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
+| T15 | S12 | inline | pending | Eval suite + CI wiring |
+| T16 | S2 | inline | pending | Protected corpus-authoring interview route |
+
+Route is recorded as `inline` by default. A task is re-routed to a delegated writer only when a named trigger holds; the trigger is recorded here when it does.
+
+High-risk items to watch, per task: T4 and T16 touch stored data; T8, T9 and T15 touch security and abuse boundaries; T1 touches delivery and environment.
+
+---
+
+## Log
+
+**L1 — Original request, verbatim (2026-12-03):**
+
+> Vamos a hacer una actualización de mi portafolio y vamos a pasar de un común portafolio web profesional a un Conversational AI Developer Portfolio. Entonces, para ello, tú me vas a entrevistar a mí para definir con detalle la arquitectura y tecnologías a usar, las funcionalidades según la UI que te voy a pasar para que la analices, seguridad contra ataques de DOS y ataques de bots, el uso correcto e implementación correcta de un chatbot con IA conectado a una base de datos con RAG, guardrails, evals, caching para prompts iguales para ahorrar costos, límite de usos por IP, respuesta en streaming, con 3 niveles de interacción, chips con escenarios sugeridos, interfaz de voz con Web Speech API y chatbot con RAG. Clonación de voz para respuestas a las 3 preguntas frecuentes. Switching entre 3 modelos. Y acá algo que te dejo abierto para ti. ¿De qué otra manera puedo mostrar mis habilidades en AI a través de este proyecto hacia los reclutadores y startups o empresas que buscan contratar AI engineers? Y acá algo que va a quedar para todo el hilo. Vas a usar conversaciones o subconversaciones a este hilo principal para investigar implementar con Sonnet, y el plan principal lo vamos a manejar con ODD dentro del mismo proyecto.
+
+> El diseno esta en Stich con el nombre Conversational AI Developer Portfolio
+
+**L2 (2026-12-03)** — Stack confirmed; Next.js kept, version bumped to 16 + React 19 because AI SDK 7 requires Node 22+ and ESM.
+
+**L3 (2026-12-03)** — Budget ceiling set at USD 0-5/month, verbatim: *"$0-5/mes"*. Recorded as a design constraint, not a detail. Consequences: voice cloning becomes a one-time spend with committed audio files; model switching must use free tiers.
+
+**L4 (2026-12-03)** — Corpus exists as CV, repo READMEs, and project descriptions, in English. A corpus-authoring interview feature was proposed by the user and scoped as internal, not public.
+
+**L5 (2026-12-03)** — "3 niveles de interacción" resolved as **modality**: text / voice / guided chip scenarios. Architectural consequence: three input-output adapters over one use case.
+
+**L6 (2026-12-03)** — Stitch design read via direct HTTP (the registered MCP server fails because `${STITCH_API_KEY}` lives in `~/.zshrc` and the desktop app does not load the shell profile). Four contradictions with the agreed requirements were surfaced: a PT language option never requested, placeholder paid model names, a different reading of "3 levels" in the design's own HTML comments, and a wrong contact email.
+
+**L7 (2026-12-03)** — Open interpretation recorded, **not yet confirmed by the user**: the design's HTML comments label the chips as `(Level 1: Animated Cards)` and a free answer as `Level 3 Off-script RAG Streaming Response`, which reads the levels as degree of scripting rather than modality. Proposed reading: two orthogonal axes — input (text / voice / chips) and response (scripted card → structured → free RAG). Validate before building T11.
+
+**L8 (2026-12-03)** — Languages fixed at EN/ES, PT dropped. Single English corpus with cross-language retrieval.
+
+**L9 (2026-12-03)** — Conversion defined as booking a call. Calendly chosen first, then changed to Cal.com after verification showed Cal.com's free tier includes webhooks and Calendly's does not — webhooks are what make an actual booking measurable rather than only the click. Provider is nonetheless kept behind an adapter because the decision is cheap and reversible.
+
+**L10 (2026-12-03)** — No agent framework. The system is a retrieval pipeline, not an agent loop. AI SDK 7 is used for primitives only.
+
+**L11 (2026-12-03)** — OpenRouter chosen for routing, Langfuse for observability. Verified: OpenRouter `:free` models are capped at 50 requests/day (five visitors at 10 messages per IP); a one-time USD 10 credit purchase raises the cap to 1000/day. Langfuse Hobby is free at 50k units/month with 30-day retention. Figures come from third-party sources and vendor pages; re-verify before relying on them.
+
+**L12 (2026-12-03)** — MVP cut signed by the user, verbatim: *"Sí, firmá el corte y escribí el documento ODD"*. Generative UI and evals are in; voice, cloning, and semantic caching are out.
+
+**Next step:** T1. No source code has been written yet; the repository is not initialized.
+
+**Still open, owned by the user:** the three specific models (S13); the three FAQ questions for voice cloning (S16); confirmation of the contact email (S14); confirmation of the two-axis reading of the interaction levels (L7).
+
+**Still owed by the assistant:** an answer to the open question in L1 — other ways to demonstrate AI engineering skill to recruiters through this project.
