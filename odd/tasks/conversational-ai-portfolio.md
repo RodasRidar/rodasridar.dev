@@ -169,7 +169,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 
 | ID | Specs | Route | Status | Evidence |
 |----|-------|-------|--------|----------|
-| T1 | S1 | inline | partial | Commit `a86bc99`: Next 16 + React 19 + pnpm, git, branch, Vitest + Playwright (build/test/lint/e2e pass). Pending: `.env.example` (write blocked by permission rule), `vercel link` |
+| T1 | S1 | inline | done | Commits `a86bc99`, `95c7d01`: Next 16 + React 19 + pnpm, git, branch, Vitest + Playwright (build/test/lint/e2e pass), `"type": "module"`. Env var names documented in README (no `.env.example`, by user rule). `vercel link` still pending |
 | T2 | S14 | inline | pending | Tailwind config from the Stitch tokens, light/dark, fonts |
 | T3 | S2 | inline | pending | Corpus format, frontmatter schema, lint script, seed from CV and READMEs |
 | T4 | S3 | inline | pending | Postgres + pgvector, chunking, embedding, idempotent ingestion script |
