@@ -46,3 +46,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# corpus: owner-only terms that must never be published
+/content/corpus/denylist.local.json
