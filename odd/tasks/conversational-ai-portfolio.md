@@ -291,3 +291,43 @@ Consequence: **any model whose default output is 3,072 dimensions cannot be HNSW
 
 **Observation:** the five seed files have no headings, so today every chunk id is `<docId>#_intro` (for example `4castly#_intro`, `experience#_intro`). Heading-derived ids appear once corpus files gain `##` sections. Cross-language retrieval (S9) and the known-question-returns-expected-ids acceptance of S3 remain open for T4b/T5.
 
+
+**L7 — T4a independent verification (2026-12-03):** the parent session re-ran the suite (123 tests, `corpus:lint`, `build`, `lint` all pass) and probed the one property the task hangs on, insertion stability of chunk ids, with its own structured fixture rather than the implementing session's.
+
+Four chunks before and after inserting a paragraph into the second of three sections:
+
+```
+BEFORE                                      AFTER
+probe#_intro          b255b79a44f9          b255b79a44f9   unchanged
+probe#section-one     6e24b454ef9d          6e24b454ef9d   unchanged
+probe#section-two     7ddade5b90d2          0073e6998d0d   changed
+probe#section-three   fb39b1585641          fb39b1585641   unchanged
+```
+
+Exactly the edited chunk's hash moved; no id was renumbered. Ids derive from the heading slug, not a running counter, so inserting content cannot invalidate attribution badges recorded earlier. This is the property that makes T4b's upsert-only-what-moved ingestion possible.
+
+Two findings for later tasks:
+
+- **The seed corpus has no headings.** All five real chunks come out as `<doc-id>#_intro` with an empty heading path, so the heading-aware splitting, the section overlap and the multi-chunk ordinal are exercised only by test fixtures, never by real data. They will start mattering the moment the CV-derived files land. Re-run this probe against the real corpus then.
+- **`_intro` leaks an internal name into the UI.** S3 requires an attribution badge and the Stitch design renders it as `RAG: 4castly-arch.md`, but the real id today is `4castly#_intro`. T11 must decide how a chunk id is presented to a visitor; showing `_intro` is an implementation detail reaching the screen.
+
+**L8 — T4 embedding decision, OpenAI option (2026-12-03):** verified from OpenAI's official announcement of 25 January 2024 and the current developer docs.
+
+Published benchmark averages:
+
+```
+model                     MIRACL (multilingual)   MTEB (English)   default dims   USD / 1M
+text-embedding-ada-002              31.4               61.0             --          0.10
+text-embedding-3-small              44.0               62.3           1,536         0.02
+text-embedding-3-large              54.9               64.6           3,072         0.13
+```
+
+Both v3 models accept 8,192 input tokens and a `dimensions` parameter. OpenAI's free rate limits for these models are 100 RPM / 2,000 RPD / 40,000 TPM, and no free credits for embeddings are documented.
+
+The decisive figure is MIRACL, the multilingual retrieval benchmark, because S9 requires an English corpus to be searchable from Spanish queries. The gap between the two v3 models is 10.9 points on MIRACL and only 2.3 on English MTEB: the choice barely matters for English and matters a great deal for the cross-language case this project actually has.
+
+**Gemini publishes no MIRACL score.** Google's docs claim "over 100 languages" for `gemini-embedding-2` and give an MTEB-by-dimension table, so the two families cannot be compared head to head on multilingual retrieval. Gemini's advantage is stated language breadth and automatic renormalization of truncated dimensions; OpenAI's is a published number on the exact benchmark that matters here.
+
+**Revised recommendation:** `text-embedding-3-large` with `dimensions: 1536`, stored as `vector(1536)` with an HNSW `vector_cosine_ops` index. It has the best published multilingual retrieval score, 1,536 is within pgvector's 2,000-dimension index limit, and OpenAI states that `text-embedding-3-large` shortened to 256 still outperforms a full-length ada-002 at 1,536, so truncating to 1,536 is comfortably safe. At USD 0.13 per 1M tokens over a corpus of a few thousand tokens the cost is a rounding error against the USD 0-5/month ceiling. It also reaches through Vercel AI Gateway as `openai/text-embedding-3-large`, the same `"provider/model"` string pattern S13 already uses for chat, so it adds no second routing layer.
+
+**Open footgun T4b must close with a test, not an assumption:** OpenAI's docs state generally that "OpenAI embeddings are normalized to length 1" and separately that *manually* sliced vectors must be normalized by the caller, but they never state whether vectors shortened via the `dimensions` parameter come back normalized. T4b must compute the L2 norm of the first real 1,536-dimension response and assert it is approximately 1.0 before trusting cosine distance. An unnormalized vector does not raise an error; it silently ranks badly, which is the same failure class as `gemini-embedding-001`'s manual-normalization requirement.
