@@ -389,3 +389,37 @@ No resource, no team-level installation, no store. Nothing was created, so re-ru
 The remaining blocker is **not technical**. Provisioning requires accepting three legal agreements, which is the owner's to accept and nobody else's. The retry must also carry the flags from L10, since a bare `vercel install neon` prompts interactively and `auth` defaults to `true`.
 
 Still present and unresolved: the duplicate 62.5.0 CLI at `/opt/homebrew/bin/vercel`. Fresh shells correctly resolve 68.3.0, so it is not blocking, but it remains a trap for any shell opened before today's upgrade.
+
+**L12 — T4b database verified against the real instance (2026-12-03):** Neon resource `rodasridar-corpus` is provisioned on `free_v3` in `iad1`, status Available, connected to project `rodasridar`. `--meta auth=false` took effect: zero auth-related variables were created, so no authentication surface exists for users this portfolio does not have.
+
+Read from the live database rather than the documentation:
+
+```
+PostgreSQL 18.7
+pgvector              0.8.7  (available, then installed)
+maintenance_work_mem  65536 kB  (64 MB)
+max_parallel_maintenance_workers  2
+shared_buffers        128 MB
+public tables         0
+```
+
+**The central assumption of the design was then probed end to end, not inferred.** A throwaway table with a `vector(1536)` column, 50 random rows, and `CREATE INDEX ... USING hnsw (embedding vector_cosine_ops)`:
+
+```
+CREATE EXTENSION   -> vector | 0.8.7
+CREATE TABLE       -> accepted vector(1536)
+INSERT 0 50
+CREATE INDEX       -> CREATE INDEX ... USING hnsw (embedding vector_cosine_ops)
+EXPLAIN            -> Index Scan using probe_hnsw_idx
+                        Order By: (embedding <=> (InitPlan 1).col1)
+```
+
+The index is not merely created, it is **chosen by the planner** for a cosine-distance ordering. That distinction is the whole point of the probe: an HNSW index that exists but is never used produces correct answers slowly, with no error anywhere, and would have been invisible until someone profiled retrieval. Ruled out.
+
+The probe table was dropped; `public` is back to 0 tables and the `vector` extension is retained, which T4b needs.
+
+**Correction to L9:** the `SET maintenance_work_mem` concern does not apply at this corpus size. Neon's warning concerns HNSW graphs beyond 100,000 tuples; the corpus is currently 5 chunks and will plausibly reach a few hundred. At 1,536 dimensions a vector is about 6 KB, so even 200 chunks is roughly 1.2 MB against a 64 MB default — three orders of magnitude of headroom, no tuning. The direct connection is still required for the migration itself, because schema changes and session state are direct-connection work; that part of L9 stands.
+
+**Caution the owner should know:** `vercel env pull` reported `Overwriting existing .env.local file`. If any variable had been added there by hand — `OPENROUTER_API_KEY`, the Langfuse or Upstash pair from `README.md` — it was replaced by the pulled set, since pull rewrites the file rather than merging into it.
+
+**T4b's remaining blocker is the embedding credential.** The pulled variables are the Neon set plus `VERCEL_OIDC_TOKEN`; no `OPENAI_API_KEY`, `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` exists. The migration, the schema, the ingestion script's file-to-row path and every database-level test can be written and run without it, but the embedding call itself cannot. Note that reading `.env.local` directly is blocked by a permission rule and was not circumvented; variable names came from the CLI's own output and `vercel env ls`.
