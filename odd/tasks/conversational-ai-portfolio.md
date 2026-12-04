@@ -248,3 +248,16 @@ High-risk items to watch, per task: T4 and T16 touch stored data; T8, T9 and T15
 
 Adversarial gate check observed: a temporary file with `$95,000` and `Banco Ficticio` made `pnpm corpus:lint` exit 1, naming `currency-symbol-amount` and `banco-shape` on line 9; after deleting it the lint exited 0.
 
+
+**L5 — T3 independent verification (2026-12-03):** the parent session re-ran the gate with a wider adversarial probe than the implementing session's. Ten cases in one file; the committed layer caught six and missed four.
+
+Caught: `salary-word`, `currency-symbol-amount`, `salary-expectation-es`, `k-figure`, `banco-shape`, `bank-of-shape`. Exit code 1 with the probe present, 0 after removal — the gate itself is sound.
+
+Missed: `Scotiabank`, `BBVA`, `Interbank`, `Bancomer`. The committed patterns match only the `Banco <Word>` and `Bank of <Word>` spellings, which are the least likely form a real client name takes. Latin American bank brands are predominantly single tokens, so the committed layer currently protects well against salary disclosure and weakly against client-name disclosure.
+
+This is a consequence of the design, not a defect in it: real names are forbidden from the committed file, so single-token brands can only live in `content/corpus/denylist.local.json`, which does not exist yet. The lint reports `local list not present` on every run, so the weakened state is visible rather than silent.
+
+Two consequences to carry forward:
+- The owner must create `denylist.local.json` with the actual client names before any corpus entry describes banking work in detail. Until then the bank-name guard is structural only.
+- **T15 (CI):** a gitignored local list cannot reach CI, so CI would enforce only the structural layer. T15 must source the local terms from a repository or deployment secret and write the file at job start, and must fail the job when the secret is absent rather than passing with the structural layer alone. A CI gate that silently runs at half strength is the failure mode this two-layer design was chosen to avoid.
+- Partial mitigation available without committing any real name: patterns for `Banco\p{L}+` (catches `Bancomer`) and `\p{Lu}\p{L}+bank` (catches `Scotiabank`, `Interbank`, `Citibank`). Brands with no bank morpheme, such as `BBVA` and `Santander`, remain structurally uncatchable and need the local list.
