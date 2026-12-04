@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -136,6 +136,8 @@ describe("radius, spacing and type tokens", () => {
 });
 
 describe("no hard-coded hex outside globals.css", () => {
+  const HEX_LITERAL = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/;
+
   function walk(dir: string): string[] {
     return readdirSync(dir).flatMap((entry) => {
       const p = join(dir, entry);
@@ -149,9 +151,17 @@ describe("no hard-coded hex outside globals.css", () => {
   it("app/**/*.tsx has no hex colour literals", () => {
     const offenders = walk("app")
       .filter((f) => !SCAFFOLD_ALLOWLIST.includes(f))
-      .filter((f) =>
-      /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/.test(readFileSync(f, "utf8")),
-    );
+      .filter((f) => HEX_LITERAL.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
+  });
+
+  // Trip wire. The allowlist above is an exemption with an expiry date: it
+  // exists only because the scaffold page still carries hex literals. The
+  // moment that stops being true, this test fails and names the entry to
+  // delete, so the exemption cannot outlive the reason for it.
+  it.each(SCAFFOLD_ALLOWLIST)("%s still earns its allowlist entry", (file) => {
+    const reason = `${file} no longer needs an exemption: delete it from SCAFFOLD_ALLOWLIST in this file so the hex rule covers it.`;
+    expect(existsSync(file), reason).toBe(true);
+    expect(HEX_LITERAL.test(readFileSync(file, "utf8")), reason).toBe(true);
   });
 });
