@@ -373,3 +373,19 @@ Non-blocking: `pnpm add -g vercel@latest` installed 68.3.0 although npm's `lates
 **Two Vercel CLIs are installed, and the upgrade did not remove the old one.** `/opt/homebrew/lib/node_modules/vercel` holds an npm global install at **62.5.0** from 21 October, exposed as `/opt/homebrew/bin/vercel`; the upgrade added `~/Library/pnpm/bin/vercel` at **68.3.0**. A fresh interactive zsh resolves the pnpm one first, so PATH order is correct and new shells get 68.3.0. But a shell session opened before the upgrade keeps zsh's cached command location, so `vercel link` run in an existing tab reported `Vercel CLI 62.5.0` — the owner was on the old binary while believing the upgrade had taken effect. The link itself is unharmed: `.vercel/project.json` still names project `rodasridar` with the same project id.
 
 The lesson worth keeping: "the tool was upgraded" and "the tool I am running is upgraded" are different claims, and a stale shell makes the second one false without any error. Verify with `vercel --version` **in the shell that will run the command**, not in another one. Remove the duplicate with `/opt/homebrew/bin/npm uninstall -g vercel` so the ambiguity cannot return, or at minimum run `hash -r` in the stale tab.
+
+**L11 — T4b provisioning attempt, nothing created (2026-12-03):** `vercel install neon` was run and reached the consent prompt for the Vercel Marketplace End User Addendum, Neon's Privacy Policy and Neon's Terms of Service, then the shell exited before the prompt was answered. It ran on 68.3.0, so the stale-shell problem of L10 did not recur.
+
+**State verified three independent ways before any retry**, because the `vercel-storage` skill warns that re-running `install` after a partial failure can provision a *second* database:
+
+```
+vercel integration list          -> No resources found.
+vercel integration installations -> No marketplace installations found.
+vercel storage list              -> No storage resources found in this scope.
+```
+
+No resource, no team-level installation, no store. Nothing was created, so re-running is safe. This check is the precondition for any retry and should be repeated if a future provisioning attempt is interrupted: the dangerous case is a resource that exists while the command reports failure, and only the state tells them apart.
+
+The remaining blocker is **not technical**. Provisioning requires accepting three legal agreements, which is the owner's to accept and nobody else's. The retry must also carry the flags from L10, since a bare `vercel install neon` prompts interactively and `auth` defaults to `true`.
+
+Still present and unresolved: the duplicate 62.5.0 CLI at `/opt/homebrew/bin/vercel`. Fresh shells correctly resolve 68.3.0, so it is not blocking, but it remains a trap for any shell opened before today's upgrade.
