@@ -442,3 +442,32 @@ An empty list, not an access error. The MCP read of the same resource returned 4
 Budgets are scoped per team, project, user or API key, with a refresh period. That changes the shape of the choice. "Add a card" alone leaves the ceiling to vigilance. A card plus a hard budget on this project makes the ceiling a platform rule: the embedding spend for this corpus is a fraction of a cent (a few hundred chunks of a few hundred words), and the budget is there for the chat traffic of S13, where an indexed portfolio that someone links on social media is the actual tail risk, not ingestion.
 
 **Against switching to Gemini for this:** the model was fixed in S3 on a measured MIRACL figure, 54.9 against 44.0, precisely because S9 requires an English corpus to be searchable from Spanish queries. Gemini publishes no MIRACL score, as L8 records. Trading a measured retrieval advantage for an unmeasured one, over a few cents of ingestion cost, would be optimising the wrong variable — and it would land in a migration over stored vectors, since the dimension and the index are already fixed in the schema.
+
+### L14 — 2026-12-04 — The spend ceiling of S12 is now a platform rule, set before the card
+
+The owner chose the card-plus-budget path on 2026-12-04. The budget was set **first**, deliberately, so that no window exists in which a payment method is attached to the team with no ceiling behind it. It does not require a card: the write succeeded while the team still had none.
+
+```
+vercel ai-gateway budgets set team --amount 5 --refresh-period monthly \
+  --message "Conversational portfolio: S12 caps spend at USD 0-5/month"
+```
+
+Verified by two independent reads, `budgets inspect team` and `budgets list`, not by trusting the write's own echo:
+
+```
+scopeType       team
+limitAmount     5
+refreshPeriod   monthly
+currentSpend    0
+active          true
+```
+
+`--amount` has a documented minimum of USD 1, so 5 is the tightest value that still satisfies S12's stated USD 0–5/month range. Team scope was chosen over project scope because it is the outermost one: a project budget would not cover an API key or a team member created later, and this team's only project is this one, so nothing is lost by capping at the top.
+
+**Two caveats worth recording before they become surprises.**
+
+The budget reports `includeByokInQuota: false`. Bring-your-own-key spend is excluded from this quota by default, so if a provider key is ever attached directly to the gateway, that spend is billed by the provider and this ceiling will not see it. There is no BYOK key today; this matters the day someone adds one.
+
+The team is on the **hobby** plan (`vercel teams ls` reports `rodasridars-projects … hobby`). L13 noted that the AI Gateway pricing page documents a 403 for regional endpoints on Hobby and Pro-trial teams, and treated it as a different refusal than the card-request observed in T4b. That reading stands — the messages differ — but the plan is the same, so if a region-related refusal appears after the card is attached, the plan is the first thing to check, not the credential.
+
+The remaining step is the owner attaching a payment method. Until then the gateway refuses, and T4b stays where L12 left it: the migration and the ingestion script's file-to-row path are writable, the embedding call is not.
