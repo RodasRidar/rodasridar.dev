@@ -238,3 +238,13 @@ High-risk items to watch, per task: T4 and T16 touch stored data; T8, T9 and T15
 
 **L6 — T3 integrity rules (2026-12-03):** `id` must be kebab-case, unique across the whole corpus, and equal to the filename without `.md`; violations are reported per file. Unknown frontmatter keys are rejected. `README.md` is excluded from the corpus. `tsconfig.json` gained `allowImportingTsExtensions` (approved by the parent session) because Node's native type stripping needs `.ts` import extensions.
 
+**L7 — T3 tsconfig choice and missing corpus files (2026-12-03):** `allowImportingTsExtensions: true` was chosen over adding `lib/` and `scripts/` to `exclude` (which would also silence TS5097) because excluding them would stop the build from typechecking the corpus domain logic and the denylist, the security-critical code; `noEmit` was already true, which makes the flag legal. `@ts-expect-error` on the imports was rejected because it hides real breakage later. Corpus files NOT written for lack of source material, and what each needs from the owner:
+
+- `bio` entry: CV summary, current positioning, location and availability.
+- `faq` entries: owner-approved answers to common questions (plus the three voice-clone questions of S16).
+- `skill` entries: skills with real depth and evidence, from the CV.
+- Per-project detail for 4Castly, Hermes, Magrolabs and AI WhatsApp Chatbots: what each does, the owner's role, outcomes and dates, from the repository READMEs.
+- Experience detail: responsibilities and achievements per role, anonymized, from the CV.
+
+Adversarial gate check observed: a temporary file with `$95,000` and `Banco Ficticio` made `pnpm corpus:lint` exit 1, naming `currency-symbol-amount` and `banco-shape` on line 9; after deleting it the lint exited 0.
+
