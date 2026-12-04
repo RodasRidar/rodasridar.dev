@@ -170,7 +170,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | ID | Specs | Route | Status | Evidence |
 |----|-------|-------|--------|----------|
 | T1 | S1 | inline | done | Commits `a86bc99`, `95c7d01`: Next 16 + React 19 + pnpm, git, branch, Vitest + Playwright (build/test/lint/e2e pass), `"type": "module"`. Env var names documented in README (no `.env.example`, by user rule). `vercel link` still pending |
-| T2 | S14 | inline | pending | Tailwind config from the Stitch tokens, light/dark, fonts |
+| T2 | S14 | inline | done | Commit `2f58e25`: `@theme` tokens in `app/globals.css`, Inter + JetBrains Mono via `next/font`, light/dark via `prefers-color-scheme` + `[data-theme]`; `tests/design-tokens.test.ts` RED then GREEN (54 tests); test/build/lint pass |
 | T3 | S2 | inline | pending | Corpus format, frontmatter schema, lint script, seed from CV and READMEs |
 | T4 | S3 | inline | pending | Postgres + pgvector, chunking, embedding, idempotent ingestion script |
 | T5 | S3 | inline | pending | Retrieval function with top-k and chunk-id attribution |
@@ -227,3 +227,5 @@ High-risk items to watch, per task: T4 and T16 touch stored data; T8, T9 and T15
 **Still open, owned by the user:** the three specific models (S13); the three FAQ questions for voice cloning (S16); confirmation of the contact email (S14); confirmation of the two-axis reading of the interaction levels (L7).
 
 **Still owed by the assistant:** an answer to the open question in L1 — other ways to demonstrate AI engineering skill to recruiters through this project.
+
+**L2 — T2 (2026-12-03):** S14 says "Tailwind config", but the project uses Tailwind v4 (CSS-first, no `tailwind.config.js`), so the tokens live in the `@theme` block of `app/globals.css`. Theme strategy: semantic tokens are declared once in `@theme` pointing at `--theme-*` custom properties, overridden by `@media (prefers-color-scheme: dark)` (guarded with `:root:not([data-theme="light"])`) and by `[data-theme="dark"]` / `[data-theme="light"]`. No toggle, context or hook was built. The hex-literal test allowlists the scaffold `app/page.tsx`; T10 must remove that entry when it replaces the page.
