@@ -1,0 +1,15 @@
+{
+  "description": "Structural patterns only. Never add a real client name here: this file is committed. Specific terms belong in denylist.local.json (gitignored).",
+  "patterns": [
+    { "name": "salary-word", "pattern": "\\b(salary|salaries|compensation|sueldo)\\b", "flags": "iu" },
+    { "name": "salary-expectation-es", "pattern": "\\b(expectativa|pretensi[oó]n)\\s+salarial\\b", "flags": "iu" },
+    { "name": "day-rate", "pattern": "\\b(day|hourly)\\s+rate\\b", "flags": "iu" },
+    { "name": "rate-expectation", "pattern": "\\brate\\s+expectations?\\b", "flags": "iu" },
+    { "name": "currency-symbol-amount", "pattern": "[$€£¥]\\s?\\d", "flags": "u" },
+    { "name": "currency-code-before-amount", "pattern": "\\b(USD|EUR|GBP|MXN|PEN|CAD|ARS|COP|CLP|BRL)\\s?\\d", "flags": "u" },
+    { "name": "currency-code-after-amount", "pattern": "\\d\\s?(USD|EUR|GBP|MXN|PEN|CAD|ARS|COP|CLP|BRL)\\b", "flags": "u" },
+    { "name": "k-figure", "pattern": "\\b\\d+(\\.\\d+)?\\s?k\\b", "flags": "iu" },
+    { "name": "banco-shape", "pattern": "\\bBancos?\\s+(de\\s+)?\\p{Lu}\\p{L}+", "flags": "u" },
+    { "name": "bank-of-shape", "pattern": "\\bBank\\s+of\\s+\\p{Lu}\\p{L}+", "flags": "u" }
+  ]
+}
