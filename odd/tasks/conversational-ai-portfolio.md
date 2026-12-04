@@ -172,7 +172,8 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T1 | S1 | inline | done | Commits `a86bc99`, `95c7d01`: Next 16 + React 19 + pnpm, git, branch, Vitest + Playwright (build/test/lint/e2e pass), `"type": "module"`. Env var names documented in README (no `.env.example`, by user rule). `vercel link` still pending |
 | T2 | S14 | inline | done | Commit `2f58e25`: `@theme` tokens in `app/globals.css`, Inter + JetBrains Mono via `next/font`, light/dark via `prefers-color-scheme` + `[data-theme]`; `tests/design-tokens.test.ts` RED then GREEN (54 tests); test/build/lint pass |
 | T3 | S2, S8 | inline | done | Commits `996c44d`, `2acb54c`: Zod v4 schema, hand-rolled frontmatter parser, two-layer denylist, `pnpm corpus:lint` (native Node 24, no tsx), 37 tests RED then GREEN; corpus:lint/test/build/lint pass; adversarial salary + bank-shape file failed lint, then clean after removal. Seed is partial (see L4 of T3) |
-| T4 | S3 | inline | pending | Postgres + pgvector, chunking, embedding, idempotent ingestion script |
+| T4a | S3, S9, S2 | inline | done | Commit `671827d`: pure chunker (`lib/corpus/chunk.ts`), content hash (`hash.ts`), collection entry point (`corpus.ts`); 31 tests RED then GREEN (123 total); corpus:lint/build/lint pass |
+| T4b | S3 | inline | pending | Postgres + pgvector migration, embedding call, idempotent ingestion script. Blocked on owner: embedding model + dimension, provisioned Postgres (see Log) |
 | T5 | S3 | inline | pending | Retrieval function with top-k and chunk-id attribution |
 | T6 | S5 | inline | pending | Zod response schema, block types, degradation to `text` |
 | T7 | S1, S4, S13 | inline | pending | Chat route handler: AI SDK 7, OpenRouter, `streamText`, SSE |
@@ -277,3 +278,16 @@ Consequence: **any model whose default output is 3,072 dimensions cannot be HNSW
 **Recommendation pending the owner's decision:** `gemini-embedding-2` at `outputDimensionality: 1536`, stored as `vector(1536)` with an HNSW `vector_cosine_ops` index. 1,536 is the largest dimension Google recommends that pgvector can still index, and `gemini-embedding-2` removes the manual-normalization footgun that `gemini-embedding-001` carries.
 
 **Still blocked on the owner, before T4b can start:** which embedding model and output dimension; and a provisioned Postgres with pgvector, since `DATABASE_URL` does not exist and `.env*` writes are blocked by a permission rule.
+
+### L-T4a — Chunk-id scheme, why ids must be insertion-stable, and what T4b fills in
+
+**Scheme:** `<docId>#<sectionKey>[:<n>]`. `sectionKey` is the heading path, each heading slugged and joined with `/` (for example `4castly-arch#professional-experience/hermes`); content before the first heading is `_intro`; `:<n>` is appended only to the 2nd and later chunks of one section; a heading path repeated in one document gets `~<k>`. Documented in the header of `lib/corpus/chunk.ts`.
+
+**Why insertion-stable:** S3 records which chunks were retrieved and the UI shows them as an attribution badge. An id from a global running counter would renumber every chunk below an insertion, and every badge or trace ever stored would then point at different text. Ids are derived from the document id and headings only, so editing one section cannot move another. Known limit: inserting content inside a section can shift that section's own `:<n>` ordinals, and renaming a heading changes its ids.
+
+**Idempotency contract for T4b:** upsert by `id`; skip rows whose `hash` is unchanged. `hash` is SHA-256 over normalized `embedText` (title + heading path + body). Retitling a document re-hashes all its chunks, and editing a sentence inside an overlap region re-hashes two adjacent chunks. Both are intended and tested or documented.
+
+**Fields T4b receives per `Chunk`:** `id`, `docId`, `source`, `docTitle`, `docType`, `updated`, `headingPath`, `ordinal`, `text` (display), `embedText` (what to embed), `hash`, `words`. There is deliberately no embedding, vector, dimension or provider field. T4b adds the vector column and fills it from `embedText`. Entry point: `loadCorpusChunks(root)` returns `{ filesChecked, chunks, errors }`.
+
+**Observation:** the five seed files have no headings, so today every chunk id is `<docId>#_intro` (for example `4castly#_intro`, `experience#_intro`). Heading-derived ids appear once corpus files gain `##` sections. Cross-language retrieval (S9) and the known-question-returns-expected-ids acceptance of S3 remain open for T4b/T5.
+
