@@ -471,3 +471,50 @@ The budget reports `includeByokInQuota: false`. Bring-your-own-key spend is excl
 The team is on the **hobby** plan (`vercel teams ls` reports `rodasridars-projects … hobby`). L13 noted that the AI Gateway pricing page documents a 403 for regional endpoints on Hobby and Pro-trial teams, and treated it as a different refusal than the card-request observed in T4b. That reading stands — the messages differ — but the plan is the same, so if a region-related refusal appears after the card is attached, the plan is the first thing to check, not the credential.
 
 The remaining step is the owner attaching a payment method. Until then the gateway refuses, and T4b stays where L12 left it: the migration and the ingestion script's file-to-row path are writable, the embedding call is not.
+
+### L15 — 2026-12-04 — OpenRouter can serve the embeddings, but `dimensions` may be silently dropped
+
+The owner reported holding OpenRouter credits. That reopens the T4b blocker on better terms than a card, since `OPENROUTER_API_KEY` was already in `README.md`'s variable list for the chat of S13, so no new provider relationship is created. Before accepting it, two claims had to be checked, because getting either wrong breaks the schema that L12 already verified against the live database.
+
+**Claim 1: does OpenRouter serve embeddings at all?** Yes. The suspicion that it was chat-only is wrong and was discarded on evidence, not memory. Its API overview documents `POST /api/v1/embeddings` and `GET /api/v1/embeddings/models`, and the quickstart repeats it.
+
+**Claim 2: is `openai/text-embedding-3-large` in the catalog?** Yes, and under exactly the model string S3 already fixed. Queried directly rather than read off a truncated web page:
+
+```
+curl -sS https://openrouter.ai/api/v1/embeddings/models
+-> 43 models, including:
+   openai/text-embedding-3-large      pricing.prompt 0.00000013   context 8192
+   openai/text-embedding-3-small
+   google/gemini-embedding-001, google/gemini-embedding-2
+   cohere/embed-v4, nvidia/nemotron-3.5-embed-8b:free, ...
+```
+
+`0.00000013` per token is USD 0.13 per million, which matches OpenAI's own list price for 3-large, so the gateway adds no markup on the metered rate. S3's model choice therefore survives the provider switch untouched: same model, same dimension target, same MIRACL evidence from L8.
+
+**The risk, which is the whole reason this entry exists.** `dimensions` is documented in OpenRouter's OpenAPI schema for the endpoint:
+
+```
+dimensions:
+  description: The number of dimensions for the output embeddings
+  example: 1536
+  minimum: 1
+  type: integer
+```
+
+But the model catalog does **not** advertise it for this model. Both provider endpoints report `supported_parameters: []`, and the only embeddings parameter the catalog names anywhere is `encoding_format` (`float` | `base64`). Against that, `ProviderPreferences.require_parameters` is documented as: "If this setting is omitted or set to false, then providers will receive only the parameters they support, and ignore the rest."
+
+Read together, the dangerous case is a **silent drop**: the request is accepted, `dimensions` never reaches OpenAI, and a 3,072-dimension vector comes back. 3,072 is above pgvector's 2,000-dimension HNSW limit from L6, so the retrieval design would not merely degrade, it would have no index at all.
+
+**Why this one fails loudly rather than quietly, which is the saving grace.** The column is `vector(1536)`. Inserting a 3,072-element vector into it raises a dimension-mismatch error at insert time, so a dropped parameter cannot reach production disguised as working retrieval. That is a consequence of having fixed the dimension in the schema before writing the ingestion, and it is the reason to keep it fixed there.
+
+**Mitigation to apply in T4b, in this order.**
+
+1. Send `provider: { require_parameters: true }` with the embedding request. Per the quoted description this stops the silent-drop path: a provider that cannot honour `dimensions` is not routed to, instead of ignoring it.
+2. Assert the returned vector length is exactly 1,536 **before** any insert, with the measured length in the failure message. Length is the cheap check and it must not be inferred from the absence of an error.
+3. Then assert the L2 norm is approximately 1.0, which S3 already requires. Length and norm are separate failures: a correctly-shortened vector can still be un-normalised, and cosine distance over un-normalised vectors is not the similarity the index is ordering by.
+
+**Documented fallback if `dimensions` turns out not to be honoured**, recorded now so it is not invented under pressure later: request the native 3,072 vector, slice to the first 1,536 components, and **renormalise to unit length**. OpenAI documents normalisation for manually shortened vectors, which is precisely this operation, and it preserves 3-large's multilingual advantage rather than retreating to 3-small and giving back the 54.9-against-44.0 MIRACL margin that S9 depends on. The alternative of `halfvec(3072)` is not chosen: L6 established that `halfvec_cosine_ops` is not named in the pgvector README, so it would need its own verification against the live instance first.
+
+**The USD 5 team budget from L14 stays.** It costs nothing, it is not made redundant by this change, and if S13's chat is ever routed through the Vercel gateway instead of OpenRouter the ceiling is already in place. No payment method is needed on the Vercel team for T4b any more.
+
+**Open item for the owner:** L12 recorded that `vercel env pull` reported `Overwriting existing .env.local file`. If `OPENROUTER_API_KEY` had been added there by hand, it was replaced by the pulled Neon set and has to be put back. This cannot be checked from here: reading `.env.local` is blocked by a permission rule and was not circumvented.
