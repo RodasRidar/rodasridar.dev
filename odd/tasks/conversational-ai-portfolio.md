@@ -352,3 +352,20 @@ Operational consequences T4b must honour:
 5. **Scale to zero after 5 minutes** means the first chat message after an idle period pays a cold start on the database as well as the function. S4's streaming acceptance test should not be written in a way that mistakes that latency for a streaming failure.
 
 **Blocked on the owner, in this order:** upgrade the Vercel CLI (62.5.0 installed, 68.6.0 current) **before** provisioning, because `vercel install` also pulls the provider's agent skills and the skill's documented half-failure mode is a provisioned resource with a failed skill install, where re-running the command creates a **second** database; then `vercel link` to link the repository to a Vercel project; then `vercel install neon` to provision. Nothing in T4b can be written against a real database until those three are done.
+
+**L10 — T4b provisioning command (2026-12-03):** the Vercel CLI was upgraded from 62.5.0 to 68.3.0 by the owner, and the repository is linked to the Vercel project `rodasridar` (`.vercel/` is gitignored at `.gitignore:44`). `vercel integration list` reports no resources, so Neon is not provisioned yet.
+
+`vercel integration add neon --help` reports billing plans `free_v3` / `launch_v3` / `scale_v3`, regions `cle1, iad1, pdx1, fra1, lhr1, syd1, sin1, gru1`, and two metadata flags with defaults: `auth` defaults to **true** and `realtime` to false.
+
+Command to run, with the two non-obvious flags justified:
+
+```
+vercel integration add neon --billing-plan free_v3 --name rodasridar-corpus --meta region=iad1 --meta auth=false
+```
+
+- **`--meta auth=false`.** The default is `true`, which provisions Neon Auth and syncs app-user profiles into Postgres. This portfolio has no user accounts: nobody signs in, and the only writes are the owner's ingestion runs. Accepting the default would provision an authentication surface for users who do not exist, which contradicts S15's premise of reducing what is exposed. Turned off deliberately, not overlooked.
+- **`--meta region=iad1`.** The database should sit next to the function that queries it, not next to the owner. Vercel Functions default to `iad1`, and the audience is recruiters and startups, so `iad1` co-locates retrieval with compute. The owner never queries production from his laptop, so his own latency is irrelevant here.
+
+Note on the link: the project is `rodasridar`, the existing live site. Deployments from `feat/conversational-portfolio` are Preview deployments; production is only reached from the default branch, so the live portfolio is not at risk until this branch is merged. That merge is the moment S10's booking funnel and S15's firewall rules must already be in place.
+
+Non-blocking: `pnpm add -g vercel@latest` installed 68.3.0 although npm's `latest` tag is 68.6.0, because pnpm resolved the global install from a cached version. `pnpm add -g vercel@68.6.0` pins it exactly. 68.3.0 is recent enough for the Marketplace skill install, so this does not block provisioning.
