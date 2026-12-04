@@ -39,6 +39,8 @@ Retrieval over the corpus using pgvector on a free-tier Postgres.
 - Chunking, embedding, and similarity search are implemented in the repository, not delegated to an agent framework. Decision recorded in S13.
 - A single index. The corpus is **not** duplicated per language; see S9.
 - An ingestion script reads `content/corpus`, chunks, embeds, and upserts. It is idempotent and runs on demand, not per request.
+- **Embedding model, decided by the owner on 2026-12-03: `text-embedding-3-large` with `dimensions: 1536`.** Stored as `vector(1536)` with an HNSW `vector_cosine_ops` index. Chosen on its published MIRACL multilingual retrieval score of 54.9 against `text-embedding-3-small`'s 44.0, because S9 requires an English corpus to be searchable from Spanish queries; 1,536 is within pgvector's 2,000-dimension index limit. Reached as `openai/text-embedding-3-large`, the same `"provider/model"` string pattern S13 uses for chat. Evidence and the rejected alternatives are in Log L6 and L8.
+- The L2 norm of the first real 1,536-dimension response must be asserted to be approximately 1.0 before cosine distance is trusted; OpenAI documents normalization in general and for manually sliced vectors, but never for vectors shortened via the `dimensions` parameter.
 - Every answer records which chunks were retrieved, surfaced in the UI as an attribution badge (the Stitch design shows `RAG: 4castly-arch.md`).
 - Acceptance: a known question returns the expected chunk ids; re-running ingestion produces no duplicate rows.
 
