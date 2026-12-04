@@ -423,3 +423,22 @@ The probe table was dropped; `public` is back to 0 tables and the `vector` exten
 **Caution the owner should know:** `vercel env pull` reported `Overwriting existing .env.local file`. If any variable had been added there by hand — `OPENROUTER_API_KEY`, the Langfuse or Upstash pair from `README.md` — it was replaced by the pulled set, since pull rewrites the file rather than merging into it.
 
 **T4b's remaining blocker is the embedding credential.** The pulled variables are the Neon set plus `VERCEL_OIDC_TOKEN`; no `OPENAI_API_KEY`, `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` exists. The migration, the schema, the ingestion script's file-to-row path and every database-level test can be written and run without it, but the embedding call itself cannot. Note that reading `.env.local` directly is blocked by a permission rule and was not circumvented; variable names came from the CLI's own output and `vercel env ls`.
+
+### L13 — 2026-12-04 — AI Gateway budgets exist on this team, so the spend ceiling can be enforced by the platform
+
+The T4b blocker was a 403 asking for a credit card on the Vercel team before AI Gateway would serve an embedding request. Before putting "add a card" to the owner, the question worth answering was whether the USD 0–5/month ceiling in S12 could be made a platform-enforced limit rather than a hope.
+
+**No official page claims a card-free path for any of the three options.** The AI Gateway pricing page documents no card gate at all — its only 403 concerns regional endpoints on Hobby and Pro-trial teams, which is a different refusal than the one observed. Gemini's rate-limits page says the Free tier qualifies with "Active project or free trial" while Tier 1 requires "Set up and link an active billing account"; it does not say Free needs no card, it says Free does not need the billing link that Tier 1 needs. OpenAI's pricing page is silent on the question. So the decision cannot be made on a documented free path, because there is no documented free path. It has to be made on what is verifiable.
+
+**What is verifiable, checked on 2026-12-04:** AI Gateway supports spend budgets on this team, and none is set.
+
+```
+vercel --scope team_SgBPhtez9bhHhEkVr3E5YX3B ai-gateway budgets list --json
+-> { "budgets": [], "defaultCoveredCounts": { "team": 0, "project": 0, "user": 0, "api-key": 0 } }
+```
+
+An empty list, not an access error. The MCP read of the same resource returned 403 `forbidden` for the budget scope, while the CLI with its own credentials answered — which is why the CLI answer is the one recorded here, and why a 403 from one client is not evidence that a capability is absent.
+
+Budgets are scoped per team, project, user or API key, with a refresh period. That changes the shape of the choice. "Add a card" alone leaves the ceiling to vigilance. A card plus a hard budget on this project makes the ceiling a platform rule: the embedding spend for this corpus is a fraction of a cent (a few hundred chunks of a few hundred words), and the budget is there for the chat traffic of S13, where an indexed portfolio that someone links on social media is the actual tail risk, not ingestion.
+
+**Against switching to Gemini for this:** the model was fixed in S3 on a measured MIRACL figure, 54.9 against 44.0, precisely because S9 requires an English corpus to be searchable from Spanish queries. Gemini publishes no MIRACL score, as L8 records. Trading a measured retrieval advantage for an unmeasured one, over a few cents of ingestion cost, would be optimising the wrong variable — and it would land in a migration over stored vectors, since the dimension and the index are already fixed in the schema.
