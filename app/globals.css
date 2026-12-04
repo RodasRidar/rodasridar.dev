@@ -1,26 +1,193 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+ * Design tokens transcribed from the Stitch screens.
+ * This is the only file allowed to contain hex colour literals.
+ *
+ * Theme strategy: semantic tokens are declared once in @theme and point at
+ * plain --theme-* custom properties. Those properties are overridden by the
+ * system preference (no JavaScript) and by a [data-theme] attribute, so a
+ * manual switcher can be added later without touching any token.
+ */
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+:root {
+  --theme-background: #FAFAFA;
+  --theme-surface: #FFFFFF;
+  --theme-surface-subtle: #F3F4F6;
+  --theme-ink: #0A0A0A;
+  --theme-ink-secondary: #374151;
+  --theme-muted: #6B7280;
+  --theme-border: #E5E7EB;
+  --theme-accent: #3B82F6;
+  --theme-accent-soft: #EFF6FF;
+  --theme-user-bubble: #0A0A0A;
+  --theme-success: #16A34A;
+  --theme-error: #DC2626;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not([data-theme="light"]) {
+    --theme-background: #0A0A0A;
+    --theme-surface: #141417;
+    --theme-surface-subtle: #1E1E24;
+    --theme-ink: #FAFAFA;
+    --theme-ink-secondary: #D1D5DB;
+    --theme-muted: #9CA3AF;
+    --theme-border: #27272A;
+    --theme-accent: #3B82F6;
+    --theme-accent-soft: #1E293B;
+    --theme-user-bubble: #3B82F6;
+    --theme-success: #4ADE80;
+    --theme-error: #F87171;
+  }
+}
+
+[data-theme="dark"] {
+  --theme-background: #0A0A0A;
+  --theme-surface: #141417;
+  --theme-surface-subtle: #1E1E24;
+  --theme-ink: #FAFAFA;
+  --theme-ink-secondary: #D1D5DB;
+  --theme-muted: #9CA3AF;
+  --theme-border: #27272A;
+  --theme-accent: #3B82F6;
+  --theme-accent-soft: #1E293B;
+  --theme-user-bubble: #3B82F6;
+  --theme-success: #4ADE80;
+  --theme-error: #F87171;
+}
+
+[data-theme="light"] {
+  --theme-background: #FAFAFA;
+  --theme-surface: #FFFFFF;
+  --theme-surface-subtle: #F3F4F6;
+  --theme-ink: #0A0A0A;
+  --theme-ink-secondary: #374151;
+  --theme-muted: #6B7280;
+  --theme-border: #E5E7EB;
+  --theme-accent: #3B82F6;
+  --theme-accent-soft: #EFF6FF;
+  --theme-user-bubble: #0A0A0A;
+  --theme-success: #16A34A;
+  --theme-error: #DC2626;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-background: var(--theme-background);
+  --color-surface: var(--theme-surface);
+  --color-surface-subtle: var(--theme-surface-subtle);
+  --color-ink: var(--theme-ink);
+  --color-ink-secondary: var(--theme-ink-secondary);
+  --color-muted: var(--theme-muted);
+  --color-border: var(--theme-border);
+  --color-accent: var(--theme-accent);
+  --color-accent-soft: var(--theme-accent-soft);
+  --color-user-bubble: var(--theme-user-bubble);
+  --color-success: var(--theme-success);
+  --color-error: var(--theme-error);
+  --color-white: #fff;
+  --color-black: #000;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  --spacing-xxs: 4px;
+  --spacing-xs: 8px;
+  --spacing-sm: 12px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --spacing-xxl: 48px;
+  --spacing-section: 64px;
+
+  --text-watermark-display: 220px;
+  --text-watermark-display--line-height: 0.85;
+  --text-watermark-display--letter-spacing: -8px;
+  --text-watermark-display--font-weight: 700;
+  --text-hero-display: 48px;
+  --text-hero-display--line-height: 1.1;
+  --text-hero-display--letter-spacing: -1.2px;
+  --text-hero-display--font-weight: 700;
+  --text-hero-display-mobile: 34px;
+  --text-section-heading: 28px;
+  --text-section-heading--font-weight: 600;
+  --text-card-heading: 18px;
+  --text-card-heading--font-weight: 600;
+  --text-body-large: 17px;
+  --text-body: 15px;
+  --text-body--line-height: 1.6;
+  --text-button: 14px;
+  --text-button--font-weight: 500;
+  --text-caption: 13px;
+  --text-mono-label: 12px;
+  --text-mono-label--letter-spacing: 0.3px;
+  --text-mono-label--font-weight: 500;
+  --text-micro: 12px;
+
+  --animate-float-avatar: floatAvatar 4s ease-in-out infinite;
+  --animate-blink-cursor: blink-cursor 1s steps(1) infinite;
+
+  @keyframes floatAvatar {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes blink-cursor {
+    0%,
+    50% {
+      opacity: 1;
+    }
+    51%,
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
+/* Radial glow behind the hero; light theme only, dark stays flat. */
+@utility bg-glow {
+  background-image: radial-gradient(
+    circle at 50% 0%,
+    color-mix(in srgb, var(--theme-accent) 14%, transparent),
+    transparent 60%
+  );
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .bg-glow {
+    background-image: none;
+  }
+}
+
+[data-theme="dark"] .bg-glow {
+  background-image: none;
+}
+
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--theme-background);
+  color: var(--theme-ink);
+  font-family: var(--font-sans);
 }
