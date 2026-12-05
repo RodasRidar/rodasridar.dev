@@ -19,6 +19,7 @@
     "ingest": "node scripts/ingest.ts"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.99",
     "@neondatabase/serverless": "^1.2.2",
     "ai": "^7.0.188",
     "next": "16.5.0",
