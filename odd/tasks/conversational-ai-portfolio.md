@@ -175,7 +175,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T2 | S14 | inline | done | Commit `2f58e25`: `@theme` tokens in `app/globals.css`, Inter + JetBrains Mono via `next/font`, light/dark via `prefers-color-scheme` + `[data-theme]`; `tests/design-tokens.test.ts` RED then GREEN (54 tests); test/build/lint pass |
 | T3 | S2, S8 | inline | done | Commits `996c44d`, `2acb54c`: Zod v4 schema, hand-rolled frontmatter parser, two-layer denylist, `pnpm corpus:lint` (native Node 24, no tsx), 37 tests RED then GREEN; corpus:lint/test/build/lint pass; adversarial salary + bank-shape file failed lint, then clean after removal. Seed is partial (see L4 of T3) |
 | T4a | S3, S9, S2 | inline | done | Commit `671827d`: pure chunker (`lib/corpus/chunk.ts`), content hash (`hash.ts`), collection entry point (`corpus.ts`); 31 tests RED then GREEN (123 total); corpus:lint/build/lint pass |
-| T4b | S3 | inline | pending | Postgres + pgvector migration, embedding call, idempotent ingestion script. Model and dimension fixed in S3; Neon provisioned and verified live (L12); embedding route is OpenRouter `openai/text-embedding-3-large` on the owner's existing credits (L15). Remaining: confirm `OPENROUTER_API_KEY` survived the `env pull` of L12, then `require_parameters: true` + length and L2-norm assertions before the first insert |
+| T4b | S3 | delegated | done | Postgres + pgvector migration, embedding call, idempotent ingestion script. Model and dimension fixed in S3; Neon provisioned and verified live (L12); embedding route is OpenRouter `openai/text-embedding-3-large` on the owner's existing credits (L15). Commits `6a2bb00`, `eba3d89`, `65ab277`: `vector(1536)` migration with runner, OpenRouter embedding with `require_parameters: true`, idempotent ingestion. Verified by me against the live DB: 1536 dims stored, HNSW cosine index chosen by the planner, second run embeds 0 at cost 0; 141 tests, build, lint, corpus:lint pass. Reviewed under RDD, 4 lenses, `approved` and acknowledged (lineage `review-b3d17346d4dd3faa`). Open follow-up in L16: an empty corpus deletes every stored row |
 | T5 | S3 | inline | pending | Retrieval function with top-k and chunk-id attribution |
 | T6 | S5 | inline | pending | Zod response schema, block types, degradation to `text` |
 | T7 | S1, S4, S13 | inline | pending | Chat route handler: AI SDK 7, OpenRouter, `streamText`, SSE |
@@ -518,3 +518,54 @@ Read together, the dangerous case is a **silent drop**: the request is accepted,
 **The USD 5 team budget from L14 stays.** It costs nothing, it is not made redundant by this change, and if S13's chat is ever routed through the Vercel gateway instead of OpenRouter the ceiling is already in place. No payment method is needed on the Vercel team for T4b any more.
 
 **Open item for the owner:** L12 recorded that `vercel env pull` reported `Overwriting existing .env.local file`. If `OPENROUTER_API_KEY` had been added there by hand, it was replaced by the pulled Neon set and has to be put back. This cannot be checked from here: reading `.env.local` is blocked by a permission rule and was not circumvented.
+
+### L16 — 2026-12-04 — T4b verified independently, reviewed under RDD, and one real data-loss path found
+
+T4b was implemented by the delegated session in commits `6a2bb00` (migration, runner, lazy Neon client) and `eba3d89` (embedding call, ingestion). What follows is what I verified myself, not what it reported.
+
+**`dimensions` was honoured; the silent drop of L15 did not happen.** Probed against the live database, not inferred from the absence of an error:
+
+```
+rows / distinct hashes / distinct docs   5 / 5 / 5
+stored vector dimension                  1536
+hnsw indexdef   CREATE INDEX corpus_chunk_embedding_hnsw_idx
+                  ON public.corpus_chunk USING hnsw (embedding vector_cosine_ops)
+EXPLAIN         Index Scan using corpus_chunk_embedding_hnsw_idx
+                  Order By: (embedding <=> (InitPlan 1).col1)
+```
+
+The planner **chooses** the index on the real table, which is the check that matters: an index that exists but is never consulted returns correct answers slowly and reports nothing. `schema_migrations` holds `0001_create_corpus_chunk`, so the runner recorded its own work.
+
+**Idempotency, run by me rather than taken on trust:** a second `node scripts/ingest.ts` reported `embedded: 0`, `skipped unchanged: 5`, `embedding calls: 0 (0 tokens, cost 0)`. The content-hash gate does real work; a re-run costs nothing.
+
+**A correction to the session's own report.** It reported "L2 norm 1.000000", which was true of the single step-1 probe vector. The five stored vectors are not that:
+
+```
+4castly#_intro                0.999705
+ai-whatsapp-chatbots#_intro   0.999705
+experience#_intro             1.000329
+hermes#_intro                 1.000044
+magrolabs#_intro              1.000080
+```
+
+Up to 3.3e-4 off unity — far more than float32 noise, and the reason `NORM_TOLERANCE` is `1e-3`. Nothing recorded that. A later reader tightening it to `1e-6` on the belief that stricter is better would reject vectors that are correct, for a reason no longer written down anywhere. Fixed in `65ab277` with the measured band pinned as a test, per this project's standing convention from `16104e8` that every exemption carries an assertion which fails when its reason disappears. The trip wire was observed RED by tightening the tolerance to `1e-6`: `embedding norm is 0.999705, expected 1.0 (+/- 0.000001)`. `lib/corpus/embed.ts` was restored unchanged.
+
+Two things the session got right that are worth keeping: it sorts each response batch by `index` before storing, because the API does not promise input order, and its failure path redacts the key with `raw.split(apiKey).join("[redacted]")`, so a provider that echoes the credential back cannot leak it through an error message.
+
+**Checks:** 141 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` all pass.
+
+**Native review.** RDD reported `on (decided by default)`. `review assess` over `a44cb35..HEAD` returned `high`, from `executable_change` in `db/migrations/0001_create_corpus_chunk.sql` plus the item-1 escalation I passed for a persisted `vector(1536)` format and an HNSW index stored embeddings depend on. Four lenses were selected and frozen at START — `risk`, `resilience`, `readability`, `reliability` — because the change touches persisted data and a credential, failure behaviour around an HTTP call inside a transaction, logic that tests must pin, and new CLI output plus a module layer later tasks consume. The four captures ran concurrently in provider order and in process, so no candidate evidence passed through any conversation. Outcome: `state: approved`, acknowledged exactly, `authority: burned`, lineage `review-b3d17346d4dd3faa`. Delivery remains a separate decision under ordinary repository policy.
+
+Two notes on the lifecycle itself, recorded so the next run does not repeat them. `review capture-result` needs an explicit `--cwd`: with the default `.` the whole binding was rejected as `invalid_request` with a generic cause naming every required input, which reads as a missing argument rather than a path-resolution problem. And the `intended_untracked_selection` collect step cannot be satisfied by constructing its JSON, because `review schema` does not emit that schema; the documented `--untracked-scope=exclude --expected-untracked-inventory=<digest>` flags on `review status` satisfy it instead. Guessing the JSON shape was attempted once and correctly refused.
+
+**The review returned 18 advisory findings, all non-blocking and informational.** One deserves more than a mention, because three independent lenses converged on it — `R1-orphan-mass-delete`, `R4-orphan-delete-unguarded` and `R3-empty-corpus-wipe` — and convergence across lenses that cannot see each other is signal rather than noise. I proved it offline rather than asserting it:
+
+```
+corpus chunks passed in : 0
+rows currently stored   : 5
+orphans to DELETE       : 5
+```
+
+`planIngestion` treats every stored row as an orphan when the corpus is empty, and `ingest` then deletes them. An empty corpus is not an error path: `loadCorpusChunks` returns no chunks and no errors, so a renamed `content/` directory, a moved corpus or a run from the wrong working directory silently destroys every embedded row. Nothing warns, and recovery costs a full re-embed. This is high-risk item 1, deleting existing stored data, and it needs a guard that refuses to delete everything when the corpus loaded nothing. Recorded here as the next piece of work rather than folded into an already-acknowledged candidate.
+
+The remaining advisories cluster usefully and belong to later tasks: no timeout or retry on the embedding fetch, flagged by `reliability` and twice by `resilience`, which matters once the corpus is larger than five chunks and a mid-batch failure wastes a whole run; a `200` response whose body is not the expected shape; `rollback` masking the original error; `upserted` duplicating `embedded` in the summary; the unexplained `BATCH_SIZE` and `NORM_TOLERANCE` constants at their definition, now partly addressed by `65ab277`; the live tests depending on the configured database and not proving the post-load ordering; and the `ai` dependency, which the plain-fetch approach leaves unused and which should be kept only if S13's chat needs it.
