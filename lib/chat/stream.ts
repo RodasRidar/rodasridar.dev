@@ -19,6 +19,12 @@
  *
  * The cost of degrading is the STREAMING, not the answer: no partial ever arrived, so the text block lands
  * in one piece at the end. T11 renders that; it is not an error state.
+ *
+ * What this does NOT handle, by design: a provider that fails mid-stream. Measured on 2026-12-04, a 429
+ * emitted as an error chunk reaches `streamText`'s `onError` callback, never throws from the partial stream,
+ * and leaves `output` rejecting exactly as a schema miss does. Resolving it here would report an outage as
+ * "I could not format that answer" and let T14 count it as a schema miss, so the caller checks `onError`
+ * first and treats a stream error as a pipeline failure. See `handler.ts`.
  */
 import { parseAnswer, type ParsedAnswer } from "./response.ts";
 
@@ -27,6 +33,16 @@ export type StructuredStreamResult = {
   output: PromiseLike<unknown>;
   text: PromiseLike<string>;
 };
+
+/**
+ * Truncated structure is not prose. The same measurement produced `{"blo` as the model's whole text, and
+ * handing that to the reader as the answer puts a broken JSON fragment on screen. Anything that opens as an
+ * object or an array is the schema attempt itself, so the fallback copy is used instead.
+ */
+export function isStructuralFragment(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.startsWith("{") || trimmed.startsWith("[");
+}
 
 export async function resolveAnswer(result: StructuredStreamResult): Promise<ParsedAnswer> {
   try {
@@ -40,7 +56,7 @@ export async function resolveAnswer(result: StructuredStreamResult): Promise<Par
     } catch {
       prose = undefined;
     }
-    const degraded = parseAnswer(prose);
+    const degraded = parseAnswer(prose !== undefined && isStructuralFragment(prose) ? undefined : prose);
     return {
       ...degraded,
       degraded: true,

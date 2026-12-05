@@ -7,6 +7,17 @@
  *
  * Order of work: validate, retrieve, then stream. Retrieval finishes before the response begins, which is
  * what lets the `sources` event go out first and the attribution badge render while the answer is written.
+ *
+ * Three failures are told apart on purpose, because reporting one as another is the kind of mistake that
+ * survives for months:
+ *
+ *   schema miss        the model answered, not in the schema  -> `done`, degraded, logged
+ *   pipeline failure   retrieval or the provider broke        -> `error`, logged
+ *   client disconnect  the visitor closed the tab             -> no event, upstream aborted, logged as info
+ *
+ * A stream-time provider error arrives through `onError`, never by throwing from the partial stream, and it
+ * leaves `output` rejecting exactly as a schema miss does. Without the `onError` check below, a 429 would be
+ * delivered as "I could not format that answer" and T14 would count an outage as a schema miss.
  */
 import { Output, streamText, type LanguageModel } from "ai";
 import { buildPrompt } from "./prompt.ts";
@@ -14,7 +25,7 @@ import { parseChatRequest } from "./request.ts";
 import { answerSchema } from "./response.ts";
 import { resolveAnswer } from "./stream.ts";
 import { CHAT_EVENTS, encodeSseEvent, SSE_HEADERS } from "./sse.ts";
-import type { Retrieved } from "../db/retrieve.ts";
+import { attributionIds, type Retrieved } from "../db/retrieve.ts";
 
 export type ChatHandlerDeps = {
   retrieveChunks: (query: string) => Promise<Retrieved[]>;
@@ -44,34 +55,76 @@ export function createChatHandler(deps: ChatHandlerDeps) {
     const { message, modelId, locale } = parsed.value;
 
     const encoder = new TextEncoder();
+    // Aborted when the reader goes away, and combined with the request's own signal so that generation stops
+    // instead of running on unread. Without it a client could open many streams, drop them all, and still
+    // spend the owner's quota.
+    const upstream = new AbortController();
+    let clientGone = false;
+    let closed = false;
+
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const send = (event: Parameters<typeof encodeSseEvent>[0], data: unknown) =>
-          controller.enqueue(encoder.encode(encodeSseEvent(event, data)));
+        const send = (event: Parameters<typeof encodeSseEvent>[0], data: unknown) => {
+          if (clientGone || closed) return;
+          try {
+            controller.enqueue(encoder.encode(encodeSseEvent(event, data)));
+          } catch {
+            // The reader cancelled between the check and the write. Not a pipeline failure.
+            clientGone = true;
+            upstream.abort();
+          }
+        };
         try {
           const results = await deps.retrieveChunks(message);
-          send(CHAT_EVENTS.sources, { ids: results.map((r) => r.id), model: modelId });
+          send(CHAT_EVENTS.sources, { ids: attributionIds(results), model: modelId });
 
           const { system, prompt } = buildPrompt({ question: message, results, locale });
+          let streamError: unknown;
           const result = streamText({
             model: deps.languageModel(modelId),
             system,
             prompt,
             output: Output.object({ schema: answerSchema }),
+            abortSignal: AbortSignal.any([request.signal, upstream.signal]),
+            onError: ({ error }) => {
+              streamError = error;
+            },
           });
 
           // A schema miss never appears here: measured, this stream completes clean and empty. See stream.ts.
           for await (const partial of result.partialOutputStream) send(CHAT_EVENTS.answer, partial);
 
-          send(CHAT_EVENTS.done, await resolveAnswer(result));
+          // Checked BEFORE resolving the answer: a provider failure is not a formatting problem.
+          if (streamError !== undefined) throw streamError;
+
+          const answer = await resolveAnswer(result);
+          // `reason` is documented in response.ts as being for logs and traces, so it stays server-side.
+          // A model that quietly stops honouring the schema has to be countable from the backend.
+          if (answer.degraded) console.warn("[chat] degraded answer:", answer.reason);
+          send(CHAT_EVENTS.done, { blocks: answer.blocks, degraded: answer.degraded });
         } catch (error) {
-          // The stream is already open, so the failure is delivered as an event rather than a status code;
-          // closing silently would leave the client waiting for an answer that will never arrive.
-          console.error("[chat] pipeline failed:", error);
-          send(CHAT_EVENTS.error, { error: PIPELINE_ERROR_TEXT });
+          if (clientGone || request.signal.aborted || upstream.signal.aborted) {
+            // Ordinary navigation. Logging it as a failure would bury real provider and database errors in
+            // the only failure signal this route emits.
+            console.info("[chat] client disconnected before the answer finished");
+          } else {
+            console.error("[chat] pipeline failed:", error);
+            // The stream is already open, so the failure is delivered as an event rather than a status code;
+            // closing silently would leave the client waiting for an answer that will never arrive.
+            send(CHAT_EVENTS.error, { error: PIPELINE_ERROR_TEXT });
+          }
         } finally {
-          controller.close();
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            // Already cancelled by the reader.
+          }
         }
+      },
+      cancel() {
+        clientGone = true;
+        upstream.abort();
       },
     });
 
