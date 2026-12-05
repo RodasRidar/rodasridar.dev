@@ -179,7 +179,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T4c | S3 | inline | done | Commits `d952e02`, `336c477`: two-layer guard so an empty corpus cannot delete every stored row, plus the first offline coverage of `ingest` via a recording fake client. 5 tests RED then GREEN (147 total); build, lint and a live idempotent run pass. `d952e02` reviewed under RDD with 2 lenses, `approved` and acknowledged (lineage `review-824121d620802e52`); `336c477` assessed `under_budget`. See L17 |
 | T5 | S3, S9 | inline | done | Commit `22ea649`: `lib/db/retrieve.ts` with pure SQL/mapping/attribution and `rowsOf` normalising the two client result shapes; 16 pure + 4 live tests RED then GREEN (167 total). S3 and S9 acceptance met live, including a cross-language pair sharing no proper noun. Measured on/off-topic distances recorded in L18 as evidence for T8's relevance floor. Build, lint, corpus:lint pass; assess `under_budget`. `Risk: none` |
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
-| T7 | S1, S4, S13 | inline | pending | Chat route handler: AI SDK 7, OpenRouter, `streamText`, SSE |
+| T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | inline | pending | Three guardrail layers + adversarial prompt tests |
 | T9 | S7, S15 | inline | pending | IP rate limit, counter, limit card, BotID, firewall rules |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
@@ -691,3 +691,108 @@ schema through AI SDK structured outputs belongs to T7, which owns the provider 
 passed, because T6 is a pure module that mutates no data, touches no credential, removes no contract and
 crosses no security boundary. The first `assess` call refused on undeclared untracked files and was re-run with
 `--untracked-scope=exclude` and the inventory hash it named. `Risk: none`.
+
+### L20 — 2026-12-04 — T7: streaming chat, and a review that found a provider outage reported as a typo
+
+`POST /api/chat` is live in the repository. The pipeline lives in `lib/chat/handler.ts` with retrieval and the
+language model injected, so the route file is wiring only and S4's acceptance is proven offline against a mock
+model. New modules: `models.ts`, `request.ts`, `prompt.ts`, `provider.ts`, `sse.ts`, `stream.ts`, `handler.ts`.
+
+**S4 and S5 were never in conflict.** They read as a contradiction — token streaming against a validated typed
+payload — but in AI SDK 7 they are one call: `streamText` with `output: Output.object({ schema })`, whose
+`partialOutputStream` yields the object as it fills. `streamObject` no longer exists; `Output.*` replaced it.
+S4's wording was already correct.
+
+**Measured before it was written, with a mock model.** A model that streams prose instead of the schema leaves
+`partialOutputStream` completing CLEANLY AND EMPTY — no throw, no partials — while `await result.output`
+rejects and the prose survives in `await result.text`. Watching only the partial stream would report success
+for an answer that does not exist. `resolveAnswer` in `stream.ts` encodes that, and degradation hands the
+visitor what the model actually said. The cost of degrading is the streaming, not the answer.
+
+**The provider decision.** OpenRouter's AI SDK provider is community-maintained, so the first-party
+`@ai-sdk/openai-compatible` 3.0.99 is used against `https://openrouter.ai/api/v1` instead; S13 holds either
+way, because the model stays a string. It models no extra body field, so `provider.require_parameters: true` is
+injected through the injectable `fetch`. This is T4b's lesson one layer up: without it a provider that does not
+support `response_format` silently drops it, the model answers in prose, and S5's generative UI becomes a plain
+chat with no error anywhere.
+
+**S13's open decision is now constrained by evidence.** OpenRouter's catalog on this date held 471 models, 12
+of them `:free`, and only FOUR of those declare `structured_outputs`. Probed live through this exact pipeline
+on one grounded question:
+
+```
+nvidia/nemotron-3.5-super-vl:free     13 partials   1.6s   correct project_cards
+particle-ai/particle-1:free           10 partials  12.1s   correct project_cards
+baidu/ernie-5.5-flash-preview:free     1 partial    1.8s   EMPTY contact_card for a project question
+```
+
+All three honoured the schema, so the catalog's claim held. Two findings no schema can catch, recorded for
+T15's evals: a payload can be perfectly valid and still answer the wrong question, and twelve seconds is not a
+chat. `CHAT_MODELS` is ordered by that measurement, best first, and the list stays PROVISIONAL until the owner
+chooses.
+
+**Two build gotchas, both surfaced by this task.** `export const dynamic = "force-dynamic"` is rejected outright
+under `nextConfig.cacheComponents`, which this project enables; a POST handler is never prerendered, so it is
+simply omitted. And once a route handler imported `lib/db/client.ts`, Turbopack reported that its filesystem
+call on a non-literal path "causes the whole project to be traced and included in the output" — every source
+file and the public folder shipped as server code. `loadLocalEnv` never belonged in the runtime client and now
+lives in `lib/db/local-env.ts`, with a trip wire in `tests/db-pure.test.ts` asserting the client imports no
+filesystem module.
+
+#### The review: approved, 15 advisories, and one real data-reporting defect
+
+Four lenses over 23 files and 1,695 lines, lineage `review-53d0d366ac3e6337`, consent granted by the owner,
+`authority: burned`. Approved with no correction required, and every finding advisory. Nine were worth fixing
+at once (`6c3b9b7`), and each was reproduced before being touched rather than accepted on the reviewer's word.
+
+**The one that mattered.** `R3-provider-failure-reported-as-done`. A stream-time provider error reaches
+`streamText`'s `onError` callback, never throws from the partial stream, and leaves `output` rejecting exactly
+as a schema miss does. Reproduced with a 429 emitted as an error chunk, and the result was worse than the
+finding described:
+
+```
+done   degraded: true   blocks: [{ type: "text", text: "{\"blo" }]
+reason: structured output unavailable: No object generated: could not parse the response.
+```
+
+Three defects in one event. A provider outage was delivered as `done` rather than `error`; T14 would have
+counted it as a schema miss; and the "prose" recovery handed the visitor the half-written JSON itself, so
+`{"blo` would have appeared on screen as the answer. `onError` is now checked before the answer is resolved,
+and text that opens as `{` or `[` is treated as the schema attempt rather than as prose.
+
+**Also fixed.** A client disconnect was logged as `[chat] pipeline failed` and threw three times on the
+cancelled controller, burying real database and provider errors in the only failure signal this route emits,
+while the upstream call kept generating on the owner's key; the reader's cancel now aborts the provider, writes
+are guarded, and navigation is logged as information. The degradation `reason` is documented as being for logs
+and traces, yet it was going to the browser and never to the log — both halves are now true. `resolveModelId`
+duplicated the allowlist and its message and nothing but its own tests ever called it, so those tests pinned a
+branch that never ran while looking like coverage of the one that does; it is gone and the rule is asserted on
+the request schema. The model provenance comment claimed five free models declare `structured_outputs` and
+named four; the count is four, and the comment was the only record of why these three were picked. The
+attribution ids now come from `attributionIds`, the helper `retrieve.ts` exports for exactly that. Two test
+names claimed guarantees their bodies never checked. The model-passthrough test posted no id, so it only proved
+the default; it now posts a non-default allowlisted id, which is what S13's acceptance actually says. And the
+S4 flush test no longer bounds wall-clock time, which could flake on a loaded runner and could pass on timing
+alone: the model is gated on a promise, so reading the `sources` event while nothing from the model can yet
+exist proves the flush outright.
+
+**Left open, deliberately, and this one is a precondition rather than a nicety.** `R1-unauthenticated-billable-embedding`:
+the route has no authentication, no rate limit and no bot check, and every valid request runs a PAID embedding
+call on the owner's key before any generation happens, so an anonymous client can spend credits by repeating
+requests. The chat models are `:free` variants, so the direct cost is the embedding plus provider quota. T9
+owns the per-IP limit and BotID. **This endpoint must not be exposed publicly until T9 lands**, and that
+sentence is written into `app/api/chat/route.ts` itself so the next reader meets it where it matters, not only
+here.
+
+**A second deliberate non-decision.** No deadline is imposed on a hung provider. The abort-on-disconnect fix
+removes the sharp edge — many streams opened and dropped — but a model that stalls is still bounded only by the
+platform's maximum function duration. The right number depends on which three models S13 settles on, and the
+spread already measured is 1.6s to 12.1s; inventing a bound now would freeze a policy nobody chose against a
+model list that is still provisional. Retrieval has the same gap: `retrieve` and `embedTexts` take no abort
+signal, which is a change to T5's and T4b's modules and is recorded here rather than done quietly inside T7.
+
+**Checks:** 231 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass. `Risk: item 2` (a new public route
+reads `OPENROUTER_API_KEY`, and an allowlist is the only thing stopping a request body from naming an arbitrary
+paid model), `item 3` (`lib/db/client.ts` exports changed, and scripts and tests consume them), `item 5` (a new
+runtime dependency). The assessment first returned `under_budget`; it was escalated with `--escalate-item 2`,
+which is the only direction this agent may move a tier, and that is what made the review due. The post-review fix slice (`0368c9e..93e22fb`, 7 paths, 421 lines) assessed `medium` with `review_due: false`, reason `under_budget`, and was not escalated: it corrects findings the approved review already named and introduces no new credential, dependency or contract.
