@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@neondatabase/serverless";
-import { loadLocalEnv } from "../lib/db/client.ts";
+import { loadLocalEnv } from "../lib/db/local-env.ts";
 import { runMigrations } from "../lib/db/migrate.ts";
 import { ingest, toVectorLiteral } from "../lib/db/ingest.ts";
 import { attributionIds, retrieve } from "../lib/db/retrieve.ts";
