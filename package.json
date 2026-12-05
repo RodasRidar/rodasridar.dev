@@ -14,9 +14,13 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "corpus:lint": "node scripts/corpus-lint.ts"
+    "corpus:lint": "node scripts/corpus-lint.ts",
+    "db:migrate": "node scripts/migrate.ts",
+    "ingest": "node scripts/ingest.ts"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "ai": "^7.0.188",
     "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
