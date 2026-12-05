@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { streamText, Output, simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import {
-  CHAT_MODELS,
-  DEFAULT_CHAT_MODEL_ID,
-  isKnownModelId,
-  resolveModelId,
-} from "../lib/chat/models.ts";
+import { CHAT_MODELS, DEFAULT_CHAT_MODEL_ID, isKnownModelId } from "../lib/chat/models.ts";
 import { buildPrompt, formatContext, NO_CONTEXT_MARKER } from "../lib/chat/prompt.ts";
 import { chatRequestSchema, parseChatRequest } from "../lib/chat/request.ts";
 import { OPENROUTER_BASE_URL, withRequireParameters } from "../lib/chat/provider.ts";
@@ -43,19 +38,29 @@ describe("model registry (S13)", () => {
 
   it("defaults to the first model in the list", () => {
     expect(DEFAULT_CHAT_MODEL_ID).toBe(CHAT_MODELS[0]!.id);
-    expect(resolveModelId(undefined)).toBe(DEFAULT_CHAT_MODEL_ID);
+  });
+
+  // These three assertions used to run against `resolveModelId`, which nothing but the tests ever called:
+  // they pinned a branch that never ran while looking like coverage of the one that does. The review caught
+  // it (R2-duplicated-model-allowlist). The rule is the same; it is now asserted on the request schema,
+  // which is the single gate every request passes through.
+  it("fills the default when no id is sent", () => {
+    expect(chatRequestSchema.parse({ message: "hi" }).modelId).toBe(DEFAULT_CHAT_MODEL_ID);
   });
 
   // A silent fallback would serve model B while the UI still shows the visitor's pick of model A: the
-  // answer changes and nothing on screen says why.
-  it("refuses an unknown model id instead of falling back", () => {
+  // answer changes and nothing on screen says why. It is also the allowlist that stops a request body from
+  // naming an arbitrary paid model on the owner's key.
+  it("refuses an unknown model id instead of falling back to the default", () => {
     expect(isKnownModelId("evil/model")).toBe(false);
-    expect(() => resolveModelId("evil/model")).toThrow(/unknown model/i);
+    const result = chatRequestSchema.safeParse({ message: "hi", modelId: "evil/model" });
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error.issues[0]!.message).toMatch(/unknown model id/i);
   });
 
-  it("passes a known id straight through", () => {
+  it("passes a known non-default id straight through", () => {
     const second = CHAT_MODELS[1]!.id;
-    expect(resolveModelId(second)).toBe(second);
+    expect(chatRequestSchema.parse({ message: "hi", modelId: second }).modelId).toBe(second);
   });
 });
 
