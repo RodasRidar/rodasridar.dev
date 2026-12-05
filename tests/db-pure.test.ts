@@ -140,12 +140,32 @@ describe("empty-corpus guard", () => {
     expect(deletes(queries)).toEqual([]);
   });
 
-  it("still deletes a genuine orphan when the corpus is not empty", async () => {
+  // `offline` makes the no-network claim an assertion instead of a coincidence. Without it, this test stays
+  // offline only because the fake client's `"h-" + id` happens to equal the `chunk()` helper's default hash.
+  // Break either convention and the chunk lands in `toEmbed`: under vitest, which does not load `.env.local`,
+  // that surfaces as a confusing `OPENROUTER_API_KEY is not set`, and on a machine with the key exported it
+  // becomes a real billed call. The dummy key below is not a credential; it exists so the throwing
+  // `fetchImpl` is what fires, which is what proves no request leaves the process.
+  const offline = {
+    embed: {
+      apiKey: "not-a-credential-test-only",
+      fetchImpl: (async () => { throw new Error("no network in a pure test"); }) as never,
+    },
+  };
+
+  it("still deletes a genuine orphan when the corpus is not empty, without embedding", async () => {
     const { client, queries } = fakeClient(["a#_intro", "gone#_intro"]);
-    const s = await ingest(client as never, [chunk("a#_intro")]);
+    const s = await ingest(client as never, [chunk("a#_intro")], offline);
     expect(s.orphansDeleted).toBe(1);
+    expect(s.embedded).toBe(0);
+    expect(s.embeddingCalls).toBe(0);
     expect(deletes(queries)).toHaveLength(1);
     expect(deletes(queries)[0]!.text).toMatch(/delete from corpus_chunk/);
+  });
+
+  it("would reach the network if a chunk needed embedding, which is why offline is asserted above", async () => {
+    const { client } = fakeClient([]);
+    await expect(ingest(client as never, [chunk("new#_intro")], offline)).rejects.toThrow(/no network/);
   });
 
   // The escape hatch must exist and must be explicit: emptying the table on purpose is a deliberate act,
