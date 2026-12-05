@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { planMigrations, parseMigrationFilename } from "../lib/db/migrate.ts";
 import { buildUpsert, ingest, planIngestion, safeTableName, toVectorLiteral } from "../lib/db/ingest.ts";
@@ -175,5 +176,18 @@ describe("empty-corpus guard", () => {
     const s = await ingest(client as never, [], { allowEmptyCorpus: true });
     expect(s.orphansDeleted).toBe(2);
     expect(deletes(queries)).toHaveLength(1);
+  });
+});
+
+// Trip wire for the Turbopack build. `lib/db/client.ts` is in the module graph of the chat route, and
+// Turbopack fails the trace when it finds a filesystem call on a non-literal path there: "Static analysis
+// determined that this filesystem access causes the whole project to be traced and included in the output."
+// That would ship every source file and the public folder as server code. `loadLocalEnv` was moved to
+// `lib/db/local-env.ts` for that reason; this fails if it, or any other filesystem import, comes back.
+describe("the runtime db client stays filesystem-free", () => {
+  it("imports no node filesystem module", () => {
+    const source = readFileSync("lib/db/client.ts", "utf8");
+    expect(source).not.toMatch(/from "node:fs/);
+    expect(source).not.toMatch(/loadEnvFile|existsSync|readFileSync/);
   });
 });
