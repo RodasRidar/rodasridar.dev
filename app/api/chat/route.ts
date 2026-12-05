@@ -8,6 +8,12 @@
  * S1: the default Node.js runtime on Fluid Compute. There is deliberately no `export const runtime = "edge"`;
  * SSE streams from the Node runtime with no configuration, and the Edge runtime is deprecated.
  *
+ * NOT READY FOR A PUBLIC DEPLOYMENT YET. This route has no authentication, no rate limit and no bot check,
+ * and every valid request runs a PAID embedding call on the owner's key before any generation happens, so an
+ * anonymous client can spend credits by repeating requests. The chat models on the allowlist are `:free`
+ * variants, so the direct cost is the embedding plus provider quota. T9 adds the per-IP limit and BotID;
+ * until it lands, do not expose this endpoint. Raised by the risk lens of review-53d0d366ac3e6337.
+ *
  * There is also no `export const dynamic`: this project runs with `cacheComponents`, which rejects that
  * segment config outright ("Route segment config \"dynamic\" is not compatible with
  * `nextConfig.cacheComponents`"). A POST handler is never prerendered, so nothing is lost.
