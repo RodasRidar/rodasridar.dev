@@ -9,6 +9,14 @@ if (errors.length) {
   for (const e of errors) console.error(`${e.file}: ${e.message}`);
   process.exit(1);
 }
+// Second layer, for the message and for stopping before any connection is opened. Reading zero files from a
+// directory that exists means the corpus is gone, not that it is empty on purpose. A missing directory
+// already throws ENOENT above, so this catches the quiet case. The guard that actually prevents the data
+// loss lives in `ingest`, where it is tested offline against a fake client.
+if (filesChecked === 0) {
+  console.error("read 0 files from content/corpus: corpus missing or emptied, refusing to continue");
+  process.exit(1);
+}
 const client = await connectDirect();
 try {
   const s = await ingest(client, chunks, { hnswSql: readFileSync("db/post-load/0001_hnsw.sql", "utf8") });

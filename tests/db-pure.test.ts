@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planMigrations, parseMigrationFilename } from "../lib/db/migrate.ts";
-import { buildUpsert, planIngestion, safeTableName, toVectorLiteral } from "../lib/db/ingest.ts";
+import { buildUpsert, ingest, planIngestion, safeTableName, toVectorLiteral } from "../lib/db/ingest.ts";
 import { assertEmbedding, EMBEDDING_DIMENSIONS, embedTexts } from "../lib/corpus/embed.ts";
 import type { Chunk } from "../lib/corpus/chunk.ts";
 
@@ -100,5 +100,60 @@ describe("embedding validation", () => {
   it("never leaks the key in an HTTP error", async () => {
     const fakeFetch = (async () => new Response("bad key SECRET123", { status: 401 })) as unknown as typeof fetch;
     await expect(embedTexts(["a"], { apiKey: "SECRET123", fetchImpl: fakeFetch })).rejects.toThrow(/HTTP 401 bad key \[redacted\]/);
+  });
+});
+
+// `ingest` was only ever exercised against the live database, so the orphan-deletion path had no offline
+// coverage at all. These tests use a recording fake client: they prove the guard without a network call and
+// without a row of real data at stake.
+describe("empty-corpus guard", () => {
+  const fakeClient = (storedIds: readonly string[]) => {
+    const queries: { text: string; values?: unknown[] }[] = [];
+    const client = {
+      query: async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (/^select id, content_hash/.test(text)) {
+          return { rows: storedIds.map((id) => ({ id, content_hash: "h-" + id })) };
+        }
+        return { rows: [] };
+      },
+    };
+    return { client, queries };
+  };
+  const deletes = (queries: { text: string }[]) => queries.filter((q) => /^delete from/.test(q.text));
+
+  it("refuses an empty corpus while rows are stored, and issues no delete", async () => {
+    const { client, queries } = fakeClient(["a#_intro", "b#_intro"]);
+    await expect(ingest(client as never, [])).rejects.toThrow(/empty corpus/i);
+    expect(deletes(queries)).toEqual([]);
+  });
+
+  it("names how many rows it refused to destroy", async () => {
+    const { client } = fakeClient(["a#_intro", "b#_intro", "c#_intro"]);
+    await expect(ingest(client as never, [])).rejects.toThrow(/3 row/);
+  });
+
+  it("allows an empty corpus on an empty table, which deletes nothing", async () => {
+    const { client, queries } = fakeClient([]);
+    const s = await ingest(client as never, []);
+    expect(s.orphansDeleted).toBe(0);
+    expect(deletes(queries)).toEqual([]);
+  });
+
+  it("still deletes a genuine orphan when the corpus is not empty", async () => {
+    const { client, queries } = fakeClient(["a#_intro", "gone#_intro"]);
+    const s = await ingest(client as never, [chunk("a#_intro")]);
+    expect(s.orphansDeleted).toBe(1);
+    expect(deletes(queries)).toHaveLength(1);
+    expect(deletes(queries)[0]!.text).toMatch(/delete from corpus_chunk/);
+  });
+
+  // The escape hatch must exist and must be explicit: emptying the table on purpose is a deliberate act,
+  // not something an ingestion run should ever do by accident.
+  it("deletes everything only when the caller says so explicitly", async () => {
+    const { client, queries } = fakeClient(["a#_intro", "b#_intro"]);
+    const s = await ingest(client as never, [], { allowEmptyCorpus: true });
+    expect(s.orphansDeleted).toBe(2);
+    expect(deletes(queries)).toHaveLength(1);
   });
 });

@@ -51,10 +51,26 @@ export type IngestSummary = {
 };
 
 export async function ingest(client: Client, chunks: readonly Chunk[], options: {
-  table?: string; embed?: EmbedOptions; hnswSql?: string;
+  table?: string; embed?: EmbedOptions; hnswSql?: string; allowEmptyCorpus?: boolean;
 } = {}): Promise<IngestSummary> {
   const table = safeTableName(options.table ?? "corpus_chunk");
   const rows = (await client.query(`select id, content_hash from ${table}`)).rows as { id: string; content_hash: string }[];
+
+  // An empty corpus makes every stored row an orphan, and orphans are deleted. Measured, not assumed:
+  // `planIngestion([], <5 stored rows>)` returns 5 orphans. A *missing* corpus directory is already loud,
+  // since `loadCorpusChunks` throws ENOENT on scandir; the silent path is a directory that still exists but
+  // holds no corpus files, where it returns no chunks and no errors, so every embedded row is destroyed with
+  // nothing reported and recovery costs a full re-embed. Emptying the table is a deliberate act, so it needs
+  // a deliberate flag. No percentage threshold is imposed on partial shrinkage: picking one would invent a
+  // policy nobody chose, and the empty case is the one that is proven.
+  if (chunks.length === 0 && rows.length > 0 && !options.allowEmptyCorpus) {
+    throw new Error(
+      `refusing to ingest an empty corpus while ${rows.length} rows are stored in ${table}: every row would be ` +
+        `treated as an orphan and deleted. An empty corpus is not an instruction to empty the table — check the ` +
+        `working directory and the corpus path. Pass allowEmptyCorpus to do this on purpose.`,
+    );
+  }
+
   const plan = planIngestion(chunks, new Map(rows.map((r) => [r.id, r.content_hash])));
 
   const embedded = plan.toEmbed.length
