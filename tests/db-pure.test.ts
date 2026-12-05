@@ -64,6 +64,24 @@ describe("embedding validation", () => {
   it("rejects a vector that is not unit length", () => {
     expect(() => assertEmbedding(new Array(1536).fill(0.1))).toThrow(/norm/i);
   });
+
+  // Trip wire for NORM_TOLERANCE. Real vectors from `text-embedding-3-large` at `dimensions: 1536` are
+  // NOT exactly unit length. Measured against the live corpus on 2026-12-04, over the five stored rows:
+  // 0.999705 .. 1.000329, so up to 3.3e-4 off unity. That deviation is far larger than float32 noise and
+  // is why NORM_TOLERANCE is 1e-3 rather than something that merely looks stricter. Tightening it to 1e-6
+  // would reject vectors that are correct, and the reason would be gone. This test fails if the tolerance
+  // stops covering the measured band, and it still fails if the check stops rejecting a real deviation.
+  it("tolerates the normalisation error real vectors carry, and no more", () => {
+    const withNorm = (norm: number) => {
+      const v = new Array(1536).fill(0);
+      v[0] = norm;
+      return v;
+    };
+    expect(() => assertEmbedding(withNorm(0.999705))).not.toThrow();
+    expect(() => assertEmbedding(withNorm(1.000329))).not.toThrow();
+    expect(() => assertEmbedding(withNorm(1.01))).toThrow(/norm/i);
+    expect(() => assertEmbedding(withNorm(0.99))).toThrow(/norm/i);
+  });
   it("sends dimensions and require_parameters, and returns vectors in input order", async () => {
     let body: Record<string, unknown> = {};
     const unit = (i: number) => { const v = new Array(1536).fill(0); v[i] = 1; return v; };
