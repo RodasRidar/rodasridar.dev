@@ -1,4 +1,5 @@
-import { connectDirect, loadLocalEnv } from "../lib/db/client.ts";
+import { connectDirect } from "../lib/db/client.ts";
+import { loadLocalEnv } from "../lib/db/local-env.ts";
 import { runMigrations } from "../lib/db/migrate.ts";
 
 loadLocalEnv();

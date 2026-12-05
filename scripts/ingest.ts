@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { loadCorpusChunks } from "../lib/corpus/corpus.ts";
-import { connectDirect, loadLocalEnv } from "../lib/db/client.ts";
+import { connectDirect } from "../lib/db/client.ts";
+import { loadLocalEnv } from "../lib/db/local-env.ts";
 import { ingest } from "../lib/db/ingest.ts";
 
 loadLocalEnv();
