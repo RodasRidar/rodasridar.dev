@@ -178,7 +178,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T4b | S3 | delegated | done | Postgres + pgvector migration, embedding call, idempotent ingestion script. Model and dimension fixed in S3; Neon provisioned and verified live (L12); embedding route is OpenRouter `openai/text-embedding-3-large` on the owner's existing credits (L15). Commits `6a2bb00`, `eba3d89`, `65ab277`: `vector(1536)` migration with runner, OpenRouter embedding with `require_parameters: true`, idempotent ingestion. Verified by me against the live DB: 1536 dims stored, HNSW cosine index chosen by the planner, second run embeds 0 at cost 0; 141 tests, build, lint, corpus:lint pass. Reviewed under RDD, 4 lenses, `approved` and acknowledged (lineage `review-b3d17346d4dd3faa`). Open follow-up in L16: an empty corpus deletes every stored row |
 | T4c | S3 | inline | done | Commits `d952e02`, `336c477`: two-layer guard so an empty corpus cannot delete every stored row, plus the first offline coverage of `ingest` via a recording fake client. 5 tests RED then GREEN (147 total); build, lint and a live idempotent run pass. `d952e02` reviewed under RDD with 2 lenses, `approved` and acknowledged (lineage `review-824121d620802e52`); `336c477` assessed `under_budget`. See L17 |
 | T5 | S3, S9 | inline | done | Commit `22ea649`: `lib/db/retrieve.ts` with pure SQL/mapping/attribution and `rowsOf` normalising the two client result shapes; 16 pure + 4 live tests RED then GREEN (167 total). S3 and S9 acceptance met live, including a cross-language pair sharing no proper noun. Measured on/off-topic distances recorded in L18 as evidence for T8's relevance floor. Build, lint, corpus:lint pass; assess `under_budget`. `Risk: none` |
-| T6 | S5 | inline | pending | Zod response schema, block types, degradation to `text` |
+| T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | pending | Chat route handler: AI SDK 7, OpenRouter, `streamText`, SSE |
 | T8 | S8 | inline | pending | Three guardrail layers + adversarial prompt tests |
 | T9 | S7, S15 | inline | pending | IP rate limit, counter, limit card, BotID, firewall rules |
@@ -638,3 +638,56 @@ Also worth noting for S9: the Spanish off-topic query scored closer than the Eng
 **Two deliberate non-decisions.** No relevance floor is imposed in `retrieve` itself: it returns distances and lets T8 decide, with the evidence above, rather than freezing a number here. And no upper bound is placed on `topK`: how many chunks fit in a prompt is the chat route's budget, set with its own model and context in view. `topK` must be a positive integer, which is a correctness check rather than a policy.
 
 **Checks:** 167 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass. `review assess` over `3408743..22ea649` returned `medium` with `review_due: false`, reason `under_budget`, and no item escalation was passed, because T5 only reads: it mutates no data, changes no credential handling, removes no contract and crosses no security boundary. `Risk: none`.
+
+### L19 — 2026-12-04 — T6: the answer contract, and three things the model is not allowed to supply
+
+`lib/chat/response.ts` holds the S5 contract and nothing else: no provider, no network, no React. The five
+block types S5 names (`text`, `project_cards`, `skills_grid`, `experience_timeline`, `contact_card`) are a Zod
+discriminated union, and `ANSWER_BLOCK_TYPES` is pinned by a trip-wire test, so adding a sixth block without
+amending S5 fails the suite instead of quietly widening the contract the frontend switches on.
+
+**`parseAnswer` is total, and that is the requirement.** S5 says a schema miss degrades to a `text` block
+"rather than erroring the stream", so no payload may reach a `throw`. The test asserts total-ness over sixteen
+hostile payloads (`null`, `undefined`, numbers, a bare `Map`, `{ blocks: [null] }`) rather than one example,
+and the implementation keeps an outer `catch` around `safeParse`: without it the module's single guarantee
+would rest on `safeParse` never throwing for any input, which is a coincidence and not a promise.
+
+**Degradation is flagged and explained, never silent.** The result carries `degraded` and a `reason` built from
+the Zod issues. A quiet recovery would hide a model that stopped obeying the schema — the failure that looks
+like nothing at all. T14 can count the flag; T11 renders the text.
+
+**Whole-answer validation, on purpose.** One invalid block degrades the entire answer instead of being dropped
+from a list of good ones. Per-block salvage would render a truncated answer with nothing on screen to say a
+part went missing — the same class of invisible failure as the index nobody chooses (L12) and the empty corpus
+that wipes the table (L17).
+
+**Three things the model is not allowed to supply.**
+
+1. `contact_card` carries no email and no booking URL, only an optional note. Those are app configuration
+   (S10's booking adapter, S14's address). A hallucinated contact address reaches a recruiter and looks
+   entirely correct, so the model never gets to produce one.
+2. Attribution ids stay out of the schema. The badge of S3 is fed from retrieval, which knows what it actually
+   returned; a model-authored chunk id would be a citation nobody can check.
+3. A malformed `url` on a project card fails validation rather than being quietly stripped. The model has no
+   source of project links other than the corpus, so an unparseable one means it invented a link.
+
+**Two smaller decisions.** Unknown keys are stripped, not rejected — unlike the corpus frontmatter, which is
+strict because an unknown key there is an authoring typo; here it is a model that added a field, and dropping
+an otherwise good answer to plain text over it costs the reader more. And `blocks` has a floor of one, because
+an empty array satisfies every per-item rule and renders an empty bubble: an answer that is visibly broken and
+reports nothing. The same floor applies to each collection block.
+
+**A deliberate non-decision.** No maximum length is imposed on any string. How much text a bubble can hold is a
+rendering concern that T11 decides with the layout in front of it; a number invented here would be policy
+nobody chose. `z.url()` is used rather than the deprecated `z.string().url()`, verified against the installed
+Zod 4.6.7 before the change.
+
+**Not in this task.** S5's "each block type renders from a fixture payload" is a rendering acceptance and
+belongs to T11; the fixtures that T11 will render are already in `tests/chat-response.test.ts`. Enforcing the
+schema through AI SDK structured outputs belongs to T7, which owns the provider call.
+
+**Checks:** 183 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass. `review assess` over
+`1837334..5dc4725` returned `medium` with `review_due: false`, reason `under_budget`; no item escalation was
+passed, because T6 is a pure module that mutates no data, touches no credential, removes no contract and
+crosses no security boundary. The first `assess` call refused on undeclared untracked files and was re-run with
+`--untracked-scope=exclude` and the inventory hash it named. `Risk: none`.
