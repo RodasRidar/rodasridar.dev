@@ -6,6 +6,7 @@ import { Client } from "@neondatabase/serverless";
 import { loadLocalEnv } from "../lib/db/client.ts";
 import { runMigrations } from "../lib/db/migrate.ts";
 import { ingest, toVectorLiteral } from "../lib/db/ingest.ts";
+import { attributionIds, retrieve } from "../lib/db/retrieve.ts";
 import { embedTexts, l2Norm, EMBEDDING_DIMENSIONS } from "../lib/corpus/embed.ts";
 import { loadCorpusChunks } from "../lib/corpus/corpus.ts";
 import { listCorpusFiles } from "../lib/corpus/lint.ts";
@@ -90,6 +91,45 @@ describe.skipIf(!live)("live database and embedding provider", () => {
     expect(s.orphansDeleted).toBe(1);
     expect(await count()).toBe(before - 1);
   }, 30_000);
+
+  // T5 / S3 acceptance: "a known question returns the expected chunk ids".
+  // T5 / S9 acceptance: "the same question in EN and ES retrieves the same chunk ids".
+  // Honest limitation: the seed corpus holds five chunks, one per document, so any topK >= 5 returns all of
+  // them and "same ids" would be trivially true. These assert the TOP-1 instead, which is the only part of
+  // the ranking that a five-chunk corpus can actually evidence. They prove the plumbing and that an English
+  // corpus is reachable from Spanish; they do not prove ranking quality at corpus scale.
+  describe("retrieval", () => {
+    const ask = (q: string, topK = 1) => retrieve(client, q, { table: TABLE, topK });
+
+    it("ranks the expected document first for a known English question", async () => {
+      const got = await ask("Which years did he work in the banking sector?");
+      expect(attributionIds(got)).toEqual(["experience#_intro"]);
+      expect(got[0]!.source).toBe("experience/experience.md");
+      expect(got[0]!.similarity).toBeGreaterThan(0);
+    }, 30_000);
+
+    it("reaches the English corpus from a Spanish question, same top-1", async () => {
+      const en = await ask("Which years did he work in the banking sector?");
+      const es = await ask("¿En qué años trabajó en el sector bancario?");
+      expect(attributionIds(es)).toEqual(attributionIds(en));
+    }, 30_000);
+
+    it("ranks the forecasting project first in both languages, with no shared proper noun in the question", async () => {
+      const en = await ask("Which project forecasts time series?");
+      const es = await ask("¿Qué proyecto hace pronósticos de series temporales?");
+      expect(attributionIds(en)).toEqual(["4castly#_intro"]);
+      expect(attributionIds(es)).toEqual(["4castly#_intro"]);
+    }, 30_000);
+
+    it("returns at most topK rows, ordered by ascending distance", async () => {
+      const got = await retrieve(client, "artificial intelligence engineering", { table: TABLE, topK: 3 });
+      expect(got.length).toBeLessThanOrEqual(3);
+      const distances = got.map((r) => r.distance);
+      expect([...distances].sort((a, b) => a - b)).toEqual(distances);
+      // Recorded for T8, which has to choose a relevance floor on evidence rather than on a guessed number.
+      console.log("[retrieval] distances:", got.map((r) => `${r.id}=${r.distance.toFixed(4)}`).join(" "));
+    }, 30_000);
+  });
 
   it("a cosine-ordered query is served by the HNSW index", async () => {
     const vec = toVectorLiteral(new Array(1536).fill(0).map((_, i) => (i === 0 ? 1 : 0)));
