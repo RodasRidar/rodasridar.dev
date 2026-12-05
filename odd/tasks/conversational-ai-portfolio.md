@@ -177,7 +177,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T4a | S3, S9, S2 | inline | done | Commit `671827d`: pure chunker (`lib/corpus/chunk.ts`), content hash (`hash.ts`), collection entry point (`corpus.ts`); 31 tests RED then GREEN (123 total); corpus:lint/build/lint pass |
 | T4b | S3 | delegated | done | Postgres + pgvector migration, embedding call, idempotent ingestion script. Model and dimension fixed in S3; Neon provisioned and verified live (L12); embedding route is OpenRouter `openai/text-embedding-3-large` on the owner's existing credits (L15). Commits `6a2bb00`, `eba3d89`, `65ab277`: `vector(1536)` migration with runner, OpenRouter embedding with `require_parameters: true`, idempotent ingestion. Verified by me against the live DB: 1536 dims stored, HNSW cosine index chosen by the planner, second run embeds 0 at cost 0; 141 tests, build, lint, corpus:lint pass. Reviewed under RDD, 4 lenses, `approved` and acknowledged (lineage `review-b3d17346d4dd3faa`). Open follow-up in L16: an empty corpus deletes every stored row |
 | T4c | S3 | inline | done | Commits `d952e02`, `336c477`: two-layer guard so an empty corpus cannot delete every stored row, plus the first offline coverage of `ingest` via a recording fake client. 5 tests RED then GREEN (147 total); build, lint and a live idempotent run pass. `d952e02` reviewed under RDD with 2 lenses, `approved` and acknowledged (lineage `review-824121d620802e52`); `336c477` assessed `under_budget`. See L17 |
-| T5 | S3 | inline | pending | Retrieval function with top-k and chunk-id attribution |
+| T5 | S3, S9 | inline | done | Commit `22ea649`: `lib/db/retrieve.ts` with pure SQL/mapping/attribution and `rowsOf` normalising the two client result shapes; 16 pure + 4 live tests RED then GREEN (167 total). S3 and S9 acceptance met live, including a cross-language pair sharing no proper noun. Measured on/off-topic distances recorded in L18 as evidence for T8's relevance floor. Build, lint, corpus:lint pass; assess `under_budget`. `Risk: none` |
 | T6 | S5 | inline | pending | Zod response schema, block types, degradation to `text` |
 | T7 | S1, S4, S13 | inline | pending | Chat route handler: AI SDK 7, OpenRouter, `streamText`, SSE |
 | T8 | S8 | inline | pending | Three guardrail layers + adversarial prompt tests |
@@ -598,3 +598,43 @@ A deliberate non-decision: no percentage threshold guards partial shrinkage. Pic
 **Checks:** 147 tests, `pnpm build`, `pnpm lint` pass, and a live `node scripts/ingest.ts` still reports `embedded: 0`, `skipped unchanged: 5`, `embedding calls: 0 (0 tokens, cost 0)` with the five rows intact. The refusal path itself is proven by the offline tests rather than against the live database, deliberately: proving it there would mean pointing a destructive path at the real rows to watch it decline.
 
 **Native review.** `d952e02` assessed `high` from `executable_change` in `lib/db/ingest.ts` plus an item-1 escalation for changing the orphan-deletion path, and was reviewed with **two** lenses, `risk` and `reliability`, not four. The change touches one concern, the destructive path, plus the tests that pin it; repeating four lenses would have been ritual. `state: approved`, acknowledged exactly, `authority: burned`, lineage `review-824121d620802e52`. The follow-up commit `336c477` assessed `medium` with `review_due: false`, reason `under_budget`, and no item-1 escalation, because it only relaxes an over-strict refusal and strengthens a test rather than adding a path that deletes anything. It stays pending in this slice until a later commit reaches the budget.
+
+### L18 — 2026-12-04 — T5 retrieval, and measured distances that tell T8 where its threshold belongs
+
+Retrieval is in `lib/db/retrieve.ts`, split so that everything except the network and the database is pure: the SQL text, the row mapping and the attribution list are tested offline, and only `retrieve` needs a provider and a client. 16 pure tests and 4 live ones, observed RED before implementing.
+
+**A measured difference between the two clients, found before writing against either.** `getDb().query()`, the pooled HTTP client, resolves to a **plain array** of rows; `Client.query()`, the direct WebSocket client, resolves to **`{ rows }`**:
+
+```
+HTTP getDb().query -> ARRAY of 2        sample: {"id":"4castly#_intro"}
+WS   Client.query  -> OBJECT keys=command,rowCount,oid,rows,fields,_parsers
+```
+
+Both are used here — the pooled one at runtime per S3, the direct one in migrations and the live tests — so a function written against one shape alone breaks silently when handed the other. `rowsOf` normalises it in one place and **throws on an unrecognised shape** rather than returning `[]`, because an empty array is indistinguishable from a corpus that matched nothing, and that is the failure that would be debugged for an hour.
+
+**The ORDER BY shape is pinned by a test.** `order by embedding <=> $1::vector` applies the operator directly to the column, which is what lets HNSW serve the ordering. Wrap it in any expression and retrieval silently becomes a sequential scan: the answers stay correct and nothing anywhere reports the change. That is the same class of invisible failure as the index that exists but is never chosen, ruled out in L12, so it gets an assertion rather than a comment.
+
+The query vector is put through `assertEmbedding` too. The asymmetry is worth stating: a wrong-width vector fails an *insert* loudly against `vector(1536)`, but a *read* with one does not fail at all — it would simply rank wrongly, in silence. A test proves the database is never touched when the width is wrong.
+
+**Acceptance, measured live.** S3's "a known question returns the expected chunk ids" and S9's "the same question in EN and ES retrieves the same chunk ids" both pass, including a pair with no proper noun shared between the two languages ("Which project forecasts time series?" against "¿Qué proyecto hace pronósticos de series temporales?", both ranking `4castly#_intro` first). Honest limitation recorded in the tests themselves: the seed corpus holds five chunks, one per document, so any `topK >= 5` returns all of them and "same ids" would be trivially true. The tests assert the **top-1**, which is the only part of the ranking a five-chunk corpus can evidence. They prove the plumbing and that an English corpus is reachable from Spanish; they do not prove ranking quality at corpus scale.
+
+**Distances measured against the real table, as evidence for T8 rather than a guessed number:**
+
+```
+EN on-topic  | experience=0.6270  ai-whatsapp=0.8936  4castly=0.8972  hermes=0.9217  magrolabs=0.9411
+ES on-topic  | experience=0.5988  ai-whatsapp=0.8672  4castly=0.8999  magrolabs=0.9070  hermes=0.9325
+EN forecast  | 4castly=0.5307    ai-whatsapp=0.6993  magrolabs=0.7351  hermes=0.7385  experience=0.8242
+ES forecast  | 4castly=0.5880    ai-whatsapp=0.6410  magrolabs=0.7000  hermes=0.7474  experience=0.7529
+OFF-TOPIC    | hermes=0.9367     magrolabs=0.9488    experience=0.9888  4castly=0.9939  ai-whatsapp=1.0158
+OFF-TOPIC es | magrolabs=0.8878  experience=0.9043   ai-whatsapp=0.9285  4castly=0.9391  hermes=1.0013
+```
+
+**The finding that matters, and it is not the one expected.** The on-topic and off-topic bands overlap. The best match for an off-topic Spanish question about barbecue is **0.8878**, which is *closer* than the second-best match of a legitimate on-topic question (0.8936 in English, 0.8672 in Spanish). So a single cosine floor applied to **every** returned chunk cannot separate relevant from irrelevant: set it tight enough to reject the barbecue question and it also discards legitimate secondary context; set it loose enough to keep that context and the barbecue question passes.
+
+What does separate cleanly on this evidence is the **top-1 distance**: 0.53–0.63 on topic against 0.89–0.94 off topic. A floor near 0.75–0.80 applied to the top result alone divides them with margin on both sides, while the same number applied per chunk does not. That is a decision about *where* the threshold goes, not only what it is, and T8 should make it there. The numbers are from a five-document corpus and must be re-measured once the corpus grows; they are a starting point with evidence, not a constant.
+
+Also worth noting for S9: the Spanish off-topic query scored closer than the English one (0.8878 against 0.9367). Cross-language retrieval appears to compress distances slightly, which narrows whatever margin T8 chooses on the Spanish side. The threshold should be validated in both languages, not just English.
+
+**Two deliberate non-decisions.** No relevance floor is imposed in `retrieve` itself: it returns distances and lets T8 decide, with the evidence above, rather than freezing a number here. And no upper bound is placed on `topK`: how many chunks fit in a prompt is the chat route's budget, set with its own model and context in view. `topK` must be a positive integer, which is a correctness check rather than a policy.
+
+**Checks:** 167 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass. `review assess` over `3408743..22ea649` returned `medium` with `review_due: false`, reason `under_budget`, and no item escalation was passed, because T5 only reads: it mutates no data, changes no credential handling, removes no contract and crosses no security boundary. `Risk: none`.
