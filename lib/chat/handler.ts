@@ -32,6 +32,7 @@
  *   JSON + schema   free, so a malformed body consumes neither a bot check nor a rate-limit slot
  *   bot check       S15: "traffic that never should have reached it". A bot must not spend a visitor's quota
  *   client address  an unkeyable request is refused, never pooled (see client-ip.ts for why)
+ *   input routing   T10: the Contact chip and a bare greeting are answered locally (route-input.ts says why)
  *   rate limit      S7, the cost ceiling, checked BEFORE retrieval, which is the first paid call
  *
  * The malformed-body gap is deliberate and belongs to the firewall half of S15: a client can hammer invalid
@@ -44,6 +45,7 @@ import { buildPrompt } from "./prompt.ts";
 import { assessRelevance, offTopicAnswer } from "./relevance.ts";
 import { parseChatRequest } from "./request.ts";
 import { answerSchema } from "./response.ts";
+import { routeInput } from "./route-input.ts";
 import { resolveAnswer } from "./stream.ts";
 import { CHAT_EVENTS, encodeSseEvent, SSE_HEADERS } from "./sse.ts";
 import type { RateLimiter } from "./ratelimit.ts";
@@ -130,6 +132,25 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       // visitor whose address could not be read (client-ip.ts carries the measurement behind that).
       console.warn("[chat] refused: no usable client address");
       return badRequest("client address could not be determined");
+    }
+
+    // After the address check and BEFORE the limiter, in that order on purpose (decided for T10, not open).
+    // A locally routed answer calls neither retrieval nor the model, so it costs the owner nothing, and so
+    // it must not cost the visitor one of their ten messages either: the Contact chip is a button the site
+    // itself puts on screen, and spending a message on it would make the site charge visitors for using it.
+    // The limiter is therefore never touched on this path. The price is that the path is unmetered, which is
+    // bounded by what it can return: two fixed answers, no I/O. Burst traffic is the firewall's (S15).
+    const routed = routeInput({ message, locale });
+    if (routed.kind === "local") {
+      // The same protocol as any other answer, so the client has one code path: `sources`, then `done`.
+      // The counter fields are OMITTED rather than faked. The window was not consulted, so `used` and
+      // `remaining` would be inventions, and `limit` alone would be a value the limiter did not just
+      // report. The client treats a missing counter as "no new information", never as zero.
+      return new Response(
+        encodeSseEvent(CHAT_EVENTS.sources, { ids: [], model: modelId }) +
+          encodeSseEvent(CHAT_EVENTS.done, { blocks: routed.answer.blocks, degraded: false }),
+        { status: 200, headers: SSE_HEADERS },
+      );
     }
 
     const limit = await deps.rateLimit.check(key);

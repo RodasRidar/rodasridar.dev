@@ -13,10 +13,10 @@
  *
  * What the top-1 distance does and does NOT separate
  * It separates questions the corpus can answer (0.46-0.67, both languages) from an off-topic one (0.83-0.94).
- * It does NOT separate every input a visitor can send: re-measured on 2026-12-07, the S6 Contact chip sits
- * at 0.8389, FARTHER than an off-topic question at 0.8262, so the two classes cross and no single value
- * divides them. L18's "0.53-0.63 against 0.89-0.94" described two topics, not the full input set; the
- * constant's own doc comment below carries the re-measurement and the conclusion drawn from it.
+ * It does NOT separate every input a visitor can send. L18's "0.53-0.63 against 0.89-0.94" described two
+ * topics, not the full input set. A bare greeting lands in the boundary zone and gets a different verdict by
+ * language ("hi" admitted, "hola" refused), and the S6 Contact chip's verdict depends entirely on how the
+ * prompt is phrased: see the constant's doc comment below for both re-measurements and what they settled.
  *
  * What this does NOT do: filter chunks. The caller keeps every retrieved chunk as context once the top-1
  * passes; only the go/no-go decision is made on the first result.
@@ -37,12 +37,17 @@ import { textBlock, type ParsedAnswer } from "./response.ts";
  * 0.76 sits at the midpoint of the widest gap (0.6270 to 0.8878 is 0.7574), inside the 0.75-0.80 band L18
  * evidenced.
  *
- * RE-MEASURED 2026-12-07 against the same live table, with the five chip prompts of S6 in both languages.
- * The margin is thinner than the L18 numbers suggested, and the bands cross again:
- *   Me / Projects / Skills / Experience   0.4619 - 0.6716   (EN and ES)   accepted, comfortably
- *   greeting "hi" 0.7413 / "hola" 0.7834                                  ACCEPTED / REFUSED
- *   Contact chip  0.8389 (EN) / 0.7791 (ES)                               REFUSED
- *   off-topic ES  0.8262                                                  refused, margin 0.066 not 0.13
+ * RE-MEASURED 2026-12-07 with exploratory chip phrasings, then again 2026-12-08 against the prompts T10
+ * actually committed (`CHIP_PROMPTS` in input.ts). The 2026-12-07 numbers are kept here only because the
+ * conclusion drawn from them was wrong and the record of that matters; the committed column is the live one:
+ *                                         2026-12-07 (uncommitted)   2026-12-08 (committed prompts)
+ *   Me / Projects / Skills / Experience   0.4619 - 0.6716            0.3446 - 0.6589   accepted
+ *   Contact chip                          0.8389 / 0.7791  REFUSED   0.6618 / 0.6520   ACCEPTED
+ *   greeting "hi" / "hola"                0.7413 / 0.7834            unchanged, both reproduced
+ *   off-topic ES                          0.8262                     margin 0.066, not L18's 0.13
+ *
+ * The committed table holds five chunks, one per document, and all ten prompts top out on
+ * `experience#_intro`: the closest of five documents, not the corpus answering the question.
  *
  * What that means, and what it does NOT mean:
  * - For questions the corpus can actually answer, both languages land at 0.67 or closer. Parity holds and
@@ -51,9 +56,13 @@ import { textBlock, type ParsedAnswer } from "./response.ts";
  *   them (there is no contact document, and S10/S14 put contact details in app config, never in a model
  *   answer). They land in the boundary zone for that reason, and the English greeting slipping through at
  *   0.7413 is the wrong half of that pair, not the Spanish one being refused.
- * - So the fix is NOT to move this number: every value that admits the Contact chip also admits the
- *   off-topic question. Those two inputs must be routed before retrieval, by T10's input adapters. The
- *   trip wire for that is in tests/chat-relevance.test.ts.
+ * - So the fix is NOT to move this number, and the reason changed on 2026-12-08 without changing the
+ *   conclusion. With the 2026-12-07 phrasing, every value admitting the Contact chip also admitted the
+ *   off-topic question, so no threshold worked. With the committed phrasing the floor ACCEPTS the chip, and
+ *   that is worse: there is no contact document, so an accepted chip hands "how do I reach Richard" to the
+ *   model holding an EXPERIENCE document. Either way the chip and a bare greeting are routed before
+ *   retrieval by T10's `route-input.ts`, on their identity and never on their distance. The trip wire, and
+ *   the fixtures tied to each prompt literal, are in tests/chat-relevance.test.ts.
  *
  * Re-measure when the corpus grows, with the chip prompts included; moving this one constant is the whole
  * change on the threshold side.

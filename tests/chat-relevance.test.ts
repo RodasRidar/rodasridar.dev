@@ -5,6 +5,9 @@ import {
   RELEVANCE_MAX_TOP_DISTANCE,
 } from "../lib/chat/relevance.ts";
 import { guardAnswer, scanPartial } from "../lib/chat/guard.ts";
+import { CHIP_PROMPTS, type ChipId } from "../lib/chat/input.ts";
+import { routeInput } from "../lib/chat/route-input.ts";
+import type { ChatLocale } from "../lib/chat/request.ts";
 import { parseAnswer } from "../lib/chat/response.ts";
 import type { Retrieved } from "../lib/db/retrieve.ts";
 
@@ -13,8 +16,13 @@ const ON_TOPIC_TOP1 = { enBanking: 0.627, esBanking: 0.5988, enForecast: 0.5307,
 const OFF_TOPIC_TOP1 = { en: 0.9367, es: 0.8878 };
 /** The same Spanish off-topic question, re-measured live on 2026-12-07: the margin shrank to 0.066. */
 const OFF_TOPIC_REMEASURED_ES = 0.8262;
-/** The S6 Contact chip, measured live on 2026-12-07. Farther than the off-topic question above. */
-const CONTACT_CHIP = { en: 0.8389, es: 0.7791 };
+/**
+ * The S6 Contact chip, re-measured 2026-12-08 against the COMMITTED prompt. The 2026-12-07 run used an
+ * exploratory phrasing that was never committed and measured 0.8389 / 0.7791, REFUSED by the floor. The
+ * committed prompt names Richard and reads like a corpus question, so it is ACCEPTED. See the describe
+ * block at the bottom of this file for why that makes the routing more necessary, not less.
+ */
+const CONTACT_MEASURED = { en: 0.6618, es: 0.652 };
 const SECONDARY_ON_TOPIC = { en: 0.8936, es: 0.8672 };
 
 function chunk(distance: number, id = "doc#_intro"): Retrieved {
@@ -129,50 +137,83 @@ describe("off-topic refusal", () => {
 });
 
 /**
- * Measured live on 2026-12-07 against the real table, with the five chip prompts of S6 in both languages.
- * These are not aspirations: they are what the deployed corpus returns today, and they are pinned here
- * because the conclusion is counter-intuitive and would otherwise be "fixed" by moving the constant.
+ * The floor against S6's chip prompts, measured live against the real table in both languages.
+ *
+ * RE-MEASURED 2026-12-08, after T10 committed the prompt strings. The 2026-12-07 run used exploratory
+ * phrasings that were never committed, so its numbers described prompts no code produces — a fixture
+ * describing nothing, which is the drift this file exists to prevent. Every row below is keyed to the
+ * literal in `CHIP_PROMPTS` and the first test asserts the literal still matches, so rewording a prompt
+ * fails HERE and names the re-measurement rather than quietly invalidating the number next to it.
+ *
+ * The table these came from holds FIVE CHUNKS, one per document (4castly, ai-whatsapp-chatbots, experience,
+ * hermes, magrolabs). All ten prompts top out on `experience#_intro`: it is the closest of five documents,
+ * not the corpus answering the question. The seed is deliberately partial — there is still no contact, bio,
+ * faq or skill document — so re-measure when it grows.
  */
-describe("the floor against the real chip prompts (measured 2026-12-07)", () => {
+describe("the floor against the committed chip prompts (measured 2026-12-08)", () => {
   const top = (distance: number) => [chunk(distance)];
 
-  const ANSWERABLE: [string, number][] = [
-    ["Me/en", 0.574], ["Me/es", 0.56],
-    ["Projects/en", 0.6716], ["Projects/es", 0.6697],
-    ["Skills/en", 0.6192], ["Skills/es", 0.6245],
-    ["Experience/en", 0.4619], ["Experience/es", 0.4808],
+  /** chip, locale, the prompt AS MEASURED, its top-1 distance. */
+  const MEASURED: [ChipId, ChatLocale, string, number][] = [
+    ["me", "en", "Tell me about Richard.", 0.6589],
+    ["me", "es", "Cuéntame sobre Richard.", 0.6575],
+    ["projects", "en", "What projects has Richard built?", 0.5392],
+    ["projects", "es", "¿Qué proyectos ha construido Richard?", 0.5465],
+    ["skills", "en", "What are Richard's main skills?", 0.5684],
+    ["skills", "es", "¿Cuáles son las principales habilidades de Richard?", 0.5838],
+    ["experience", "en", "What is Richard's professional experience?", 0.3446],
+    ["experience", "es", "¿Cuál es la experiencia profesional de Richard?", 0.3757],
+    ["contact", "en", "How can I get in touch with Richard?", 0.6618],
+    ["contact", "es", "¿Cómo puedo ponerme en contacto con Richard?", 0.652],
   ];
 
-  it.each(ANSWERABLE)("accepts %s at top-1 %d, in both languages and far from the floor", (_label, distance) => {
-    expect(assessRelevance(top(distance)).relevant).toBe(true);
-    // Parity is intact where it matters: every answerable prompt sits at least 0.08 below the floor.
-    expect(RELEVANCE_MAX_TOP_DISTANCE - distance).toBeGreaterThan(0.08);
+  // The trip wire that keeps the rest of this block meaningful. Without it the numbers below are attached to
+  // whatever the prompt happens to say today, which is exactly how the 2026-12-07 fixtures went stale.
+  it.each(MEASURED)("%s/%s is still the exact prompt that was measured", (chip, locale, prompt) => {
+    expect(CHIP_PROMPTS[locale][chip]).toBe(prompt);
   });
 
-  // THE KNOWN GAP. Do not "fix" this by moving RELEVANCE_MAX_TOP_DISTANCE: the Contact chip (0.8389 EN)
-  // measures FARTHER than an off-topic Spanish question (0.8262), so every value that admits the chip also
-  // admits the off-topic question. The Contact chip is not a corpus question — S10/S14 put contact details
-  // in app config — so T10's input adapter must route it before retrieval. Same for a bare greeting.
-  it("refuses the Contact chip and a Spanish greeting, which is T10's routing problem, not a threshold one", () => {
-    expect(assessRelevance(top(CONTACT_CHIP.en)).relevant).toBe(false);
-    expect(assessRelevance(top(CONTACT_CHIP.es)).relevant).toBe(false);
+  const ANSWERABLE = MEASURED.filter(([chip]) => chip !== "contact");
+
+  it.each(ANSWERABLE)(
+    "accepts %s/%s, in both languages and far from the floor",
+    (_chip, _locale, _prompt, distance) => {
+      expect(assessRelevance(top(distance)).relevant).toBe(true);
+      // Parity holds where it matters: every answerable prompt sits at least 0.09 below the floor.
+      expect(RELEVANCE_MAX_TOP_DISTANCE - distance).toBeGreaterThan(0.09);
+    },
+  );
+
+  /**
+   * THE CORRECTION, and the reason this block was rewritten.
+   *
+   * On 2026-12-07 an exploratory Contact phrasing measured 0.8389 / 0.7791 and the floor REFUSED it, and the
+   * conclusion drawn then was that no threshold separates the chip from an off-topic question. The committed
+   * prompt measures 0.6618 / 0.6520 and the floor ACCEPTS it, so a threshold DOES divide those two and that
+   * argument no longer applies to the prompt the site actually sends.
+   *
+   * The routing is not weakened by that — it is now the only thing standing between the visitor and a worse
+   * failure. There is no contact document in this corpus, so an accepted Contact chip hands "how do I reach
+   * Richard" to the model with an EXPERIENCE document as its context. A refusal at least said "I don't know
+   * that"; an acceptance invites an answer from the wrong source, which is what S8's first layer exists to
+   * prevent. So the chip is routed on its IDENTITY and never on its distance, and this test pins both halves.
+   */
+  it.each(["en", "es"] as const)(
+    "routes the Contact chip on identity even though the floor accepts it (%s)",
+    (locale) => {
+      expect(assessRelevance(top(CONTACT_MEASURED[locale])).relevant).toBe(true);
+      expect(routeInput({ message: CHIP_PROMPTS[locale].contact, locale }).kind).toBe("local");
+    },
+  );
+
+  // Unchanged by the re-measurement: both reproduced exactly on 2026-12-08. The English greeting slipping
+  // through at 0.7413 while the Spanish one is refused at 0.7834 is the asymmetry that put greetings in the
+  // router too, and the router answers both the same way whatever the floor says.
+  it("admits an English greeting and refuses a Spanish one, and routes both regardless", () => {
+    expect(assessRelevance(top(0.7413)).relevant).toBe(true); // "hi"
     expect(assessRelevance(top(0.7834)).relevant).toBe(false); // "hola"
-    expect(assessRelevance(top(0.7413)).relevant).toBe(true); // "hi" — the half that is wrong
-  });
-
-  // The inversion itself, asked of the code rather than of two literals. `expect(0.8389)
-  // .toBeGreaterThan(0.8262)` stood here and could never fail: it compared two constants and said nothing
-  // about assessRelevance (review review-e57b757e9a9e36ca, R2-003). What matters is the consequence: there
-  // is no value of the constant that admits the Contact chip and still refuses the off-topic question.
-  it("has no threshold that admits the Contact chip without admitting the off-topic question", () => {
-    const admitsContact = (floor: number) => CONTACT_CHIP.en <= floor;
-    const refusesOffTopic = (floor: number) => OFF_TOPIC_REMEASURED_ES > floor;
-    for (let floor = 0.6; floor <= 1.0; floor = Number((floor + 0.005).toFixed(3))) {
-      expect(admitsContact(floor) && refusesOffTopic(floor), `floor ${floor}`).toBe(false);
-    }
-    // And the constant in force refuses both, which is the behaviour T10 has to route around.
-    expect(assessRelevance(top(CONTACT_CHIP.en)).relevant).toBe(false);
-    expect(assessRelevance(top(OFF_TOPIC_REMEASURED_ES)).relevant).toBe(false);
+    expect(routeInput({ message: "hi", locale: "en" }).kind).toBe("local");
+    expect(routeInput({ message: "hola", locale: "es" }).kind).toBe("local");
   });
 
   // The doc comment used to claim about 0.13 of margin, from L18's 0.8878. Re-measured, it is 0.066.

@@ -5,6 +5,8 @@ import { CHAT_EVENTS, encodeSseEvent } from "../lib/chat/sse.ts";
 import { createChatHandler, type ChatHandlerDeps } from "../lib/chat/handler.ts";
 import { CHAT_MODELS, DEFAULT_CHAT_MODEL_ID } from "../lib/chat/models.ts";
 import { createMemoryStore, createRateLimiter } from "../lib/chat/ratelimit.ts";
+import { CHIP_PROMPTS } from "../lib/chat/input.ts";
+import { parseAnswer } from "../lib/chat/response.ts";
 import type { Retrieved } from "../lib/db/retrieve.ts";
 
 const chunk = (id: string, text: string): Retrieved => ({
@@ -114,7 +116,7 @@ describe("chat handler rejections", () => {
 
   // The allowlist is what stops a request body from spending the owner's key on an arbitrary paid model.
   it("answers 400 for a model id that is not on the allowlist", async () => {
-    const response = await createChatHandler(deps())(post({ message: "hi", modelId: "openai/gpt-4o" }));
+    const response = await createChatHandler(deps())(post({ message: "What does he build?", modelId: "openai/gpt-4o" }));
     expect(response.status).toBe(400);
   });
 
@@ -122,7 +124,7 @@ describe("chat handler rejections", () => {
     const seen: string[] = [];
     await createChatHandler(
       deps({ languageModel: (id) => { seen.push(id); return mockModel(answerJson.match(/.{1,16}/g)!); } }),
-    )(post({ message: "hi" }));
+    )(post({ message: "What does he build?" }));
     expect(seen).toEqual([DEFAULT_CHAT_MODEL_ID]);
   });
 });
@@ -138,13 +140,13 @@ describe("chat handler stream", () => {
   // S3: every answer records which chunks were retrieved. They are known BEFORE generation starts, so they
   // go out first: the attribution badge can render while the answer is still being written.
   it("emits the retrieved chunk ids as the first event", async () => {
-    const events = await readEvents(await createChatHandler(deps())(post({ message: "hi" })));
+    const events = await readEvents(await createChatHandler(deps())(post({ message: "What does he build?" })));
     expect(events[0]!.event).toBe("sources");
     expect(events[0]!.data).toMatchObject({ ids: ["4castly#_intro"], model: DEFAULT_CHAT_MODEL_ID });
   });
 
   it("emits partial answers and then one done event carrying the validated blocks", async () => {
-    const events = await readEvents(await createChatHandler(deps())(post({ message: "hi" })));
+    const events = await readEvents(await createChatHandler(deps())(post({ message: "What does he build?" })));
     expect(events.filter((e) => e.event === "answer").length).toBeGreaterThan(0);
     const done = events.filter((e) => e.event === "done");
     expect(done).toHaveLength(1);
@@ -175,7 +177,7 @@ describe("chat handler stream", () => {
         };
       },
     });
-    const response = await createChatHandler(deps({ languageModel: () => gated }))(post({ message: "hi" }));
+    const response = await createChatHandler(deps({ languageModel: () => gated }))(post({ message: "What does he build?" }));
     const reader = response.body!.getReader();
     const first = new TextDecoder().decode((await reader.read()).value);
     expect(first).toContain("event: sources");
@@ -186,7 +188,7 @@ describe("chat handler stream", () => {
 
   it("degrades to a text block when the model streams prose, still closing with done", async () => {
     const events = await readEvents(
-      await createChatHandler(deps({ languageModel: () => mockModel(["I am ", "not JSON."]) }))(post({ message: "hi" })),
+      await createChatHandler(deps({ languageModel: () => mockModel(["I am ", "not JSON."]) }))(post({ message: "What does he build?" })),
     );
     const done = events.find((e) => e.event === "done")!;
     expect(done.data.degraded).toBe(true);
@@ -197,7 +199,7 @@ describe("chat handler stream", () => {
   it("closes the stream with an error event when retrieval fails", async () => {
     const events = await readEvents(
       await createChatHandler(deps({ retrieveChunks: async () => { throw new Error("db is down"); } }))(
-        post({ message: "hi" }),
+        post({ message: "What does he build?" }),
       ),
     );
     expect(events.at(-1)!.event).toBe("error");
@@ -208,7 +210,7 @@ describe("chat handler stream", () => {
   it("closes the stream with an error event when the model throws", async () => {
     const events = await readEvents(
       await createChatHandler(deps({ languageModel: () => { throw new Error("provider exploded"); } }))(
-        post({ message: "hi" }),
+        post({ message: "What does he build?" }),
       ),
     );
     expect(events.at(-1)!.event).toBe("error");
@@ -239,7 +241,7 @@ describe("failure attribution (review findings R3, R4)", () => {
   // would count an outage as a schema miss.
   it("reports a stream-time provider failure as error, not as a degraded done", async () => {
     const events = await readEvents(
-      await createChatHandler(deps({ languageModel: () => failingMidStream() }))(post({ message: "hi" })),
+      await createChatHandler(deps({ languageModel: () => failingMidStream() }))(post({ message: "What does he build?" })),
     );
     expect(events.map((e) => e.event)).not.toContain("done");
     expect(events.at(-1)!.event).toBe("error");
@@ -250,7 +252,7 @@ describe("failure attribution (review findings R3, R4)", () => {
   // the answer. Truncated structure is not prose and must never be shown.
   it("never shows a truncated JSON fragment as the answer text", async () => {
     const events = await readEvents(
-      await createChatHandler(deps({ languageModel: () => failingMidStream() }))(post({ message: "hi" })),
+      await createChatHandler(deps({ languageModel: () => failingMidStream() }))(post({ message: "What does he build?" })),
     );
     expect(JSON.stringify(events)).not.toMatch(/\{\\"blo/);
   });
@@ -263,7 +265,7 @@ describe("failure attribution (review findings R3, R4)", () => {
     try {
       const events = await readEvents(
         await createChatHandler(deps({ languageModel: () => mockModel(["I am ", "not JSON."]) }))(
-          post({ message: "hi" }),
+          post({ message: "What does he build?" }),
         ),
       );
       const done = events.find((e) => e.event === "done")!;
@@ -288,7 +290,7 @@ describe("failure attribution (review findings R3, R4)", () => {
     const controller = new AbortController();
     const request = new Request("https://rodasridar.dev/api/chat", {
       method: "POST",
-      body: JSON.stringify({ message: "hi" }),
+      body: JSON.stringify({ message: "What does he build?" }),
       signal: controller.signal,
     });
     await readEvents(await createChatHandler(deps({ languageModel: () => capturing }))(request));
@@ -301,7 +303,7 @@ describe("failure attribution (review findings R3, R4)", () => {
     try {
       const response = await createChatHandler(
         deps({ languageModel: () => mockModel(answerJson.match(/.{1,4}/g)!, 10) }),
-      )(post({ message: "hi" }));
+      )(post({ message: "What does he build?" }));
       const reader = response.body!.getReader();
       await reader.read();
       await reader.cancel();
@@ -322,7 +324,7 @@ describe("model passthrough (review finding R3)", () => {
     const events = await readEvents(
       await createChatHandler(
         deps({ languageModel: (id) => { seen.push(id); return mockModel(answerJson.match(/.{1,16}/g)!); } }),
-      )(post({ message: "hi", modelId: second })),
+      )(post({ message: "What does he build?", modelId: second })),
     );
     expect(seen).toEqual([second]);
     expect(events[0]!.data).toMatchObject({ model: second });
@@ -374,13 +376,13 @@ describe("guardrails at the seam (T8, S8)", () => {
   it("admits a top-1 on the floor and rejects one just above it", async () => {
     const admitted = vi.fn(() => mockModel([answerJson]));
     await readEvents(
-      await createChatHandler(deps({ retrieveChunks: async () => at(0.76), languageModel: admitted }))(post({ message: "hi" })),
+      await createChatHandler(deps({ retrieveChunks: async () => at(0.76), languageModel: admitted }))(post({ message: "What does he build?" })),
     );
     expect(admitted).toHaveBeenCalled();
 
     const rejected = vi.fn(() => mockModel([answerJson]));
     await readEvents(
-      await createChatHandler(deps({ retrieveChunks: async () => at(0.7601), languageModel: rejected }))(post({ message: "hi" })),
+      await createChatHandler(deps({ retrieveChunks: async () => at(0.7601), languageModel: rejected }))(post({ message: "What does he build?" })),
     );
     expect(rejected).not.toHaveBeenCalled();
   });
@@ -517,7 +519,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
     const check = vi.fn(async () => rateVerdict(true));
     const response = await createChatHandler(
       deps({ ...allowAll, checkBot: async () => ({ isBot: true }), retrieveChunks, languageModel, rateLimit: { check, peek: check } }),
-    )(post({ message: "hi" }));
+    )(post({ message: "What does he build?" }));
     expect(response.status).toBe(403);
     // The paid embedding lives inside retrieveChunks. A bot must not reach it, and must not consume a slot.
     expect(retrieveChunks).not.toHaveBeenCalled();
@@ -528,7 +530,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
   it("lets a verified bot through when the deps say so, without consuming anything extra", async () => {
     const response = await createChatHandler(
       deps({ ...allowAll, checkBot: async () => ({ isBot: true, isVerifiedBot: true }) }),
-    )(post({ message: "hi" }));
+    )(post({ message: "What does he build?" }));
     expect(response.status).toBe(200);
   });
 
@@ -537,7 +539,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
     const check = vi.fn(async () => rateVerdict(false));
     const retrieveChunks = vi.fn(async () => []);
     const response = await createChatHandler(deps({ ...allowAll, retrieveChunks, rateLimit: { check, peek: check } }))(
-      post({ message: "hi" }),
+      post({ message: "What does he build?" }),
     );
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBe("3600");
@@ -550,7 +552,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
 
   it("answers 503, not 429, when the limiter cannot reach its store", async () => {
     const check = vi.fn(async () => ({ allowed: false, reason: "unavailable", limit: 10 }) as const);
-    const response = await createChatHandler(deps({ ...allowAll, rateLimit: { check, peek: check } }))(post({ message: "hi" }));
+    const response = await createChatHandler(deps({ ...allowAll, rateLimit: { check, peek: check } }))(post({ message: "What does he build?" }));
     expect(response.status).toBe(503);
     // A store outage is not the visitor using up their messages, and must not be reported as if it were.
     expect(JSON.stringify(await response.json())).not.toMatch(/rate_limited/);
@@ -562,7 +564,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
     const check = vi.fn(async () => rateVerdict(true));
     const response = await createChatHandler(
       deps({ ...allowAll, rateLimitKey: () => null, retrieveChunks, rateLimit: { check, peek: check } }),
-    )(post({ message: "hi" }));
+    )(post({ message: "What does he build?" }));
     expect(response.status).toBe(400);
     expect(check).not.toHaveBeenCalled();
     expect(retrieveChunks).not.toHaveBeenCalled();
@@ -576,7 +578,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
     });
     const events = await readEvents(
       await createChatHandler(deps({ ...allowAll, rateLimitKey: () => "203.0.113.7", rateLimit: { check, peek: check } }))(
-        post({ message: "hi" }),
+        post({ message: "What does he build?" }),
       ),
     );
     expect(seen).toEqual(["203.0.113.7"]);
@@ -596,7 +598,7 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
       return [];
     });
     await readEvents(
-      await createChatHandler(deps({ ...allowAll, retrieveChunks, rateLimit: { check, peek: check } }))(post({ message: "hi" })),
+      await createChatHandler(deps({ ...allowAll, retrieveChunks, rateLimit: { check, peek: check } }))(post({ message: "What does he build?" })),
     );
     expect(order).toEqual(["limit", "retrieve"]);
   });
@@ -636,7 +638,7 @@ describe("the real limiter through the real handler (S7 acceptance)", () => {
     const handle = createChatHandler(realDeps());
     const seen: unknown[] = [];
     for (let i = 0; i < 10; i += 1) {
-      const events = await readEvents(await handle(post({ message: "hi there" })));
+      const events = await readEvents(await handle(post({ message: "what does he build?" })));
       seen.push(events[0]!.data);
     }
     expect(seen[0]).toMatchObject({ used: 1, remaining: 9, limit: 10 });
@@ -646,9 +648,9 @@ describe("the real limiter through the real handler (S7 acceptance)", () => {
   it("pays for no embedding on the eleventh request", async () => {
     const retrieveChunks = vi.fn(async () => []);
     const handle = createChatHandler({ ...realDeps(), retrieveChunks });
-    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "hi" }))).text();
+    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "What does he build?" }))).text();
     expect(retrieveChunks).toHaveBeenCalledTimes(10);
-    await handle(post({ message: "hi" }));
+    await handle(post({ message: "What does he build?" }));
     expect(retrieveChunks).toHaveBeenCalledTimes(10);
   });
 
@@ -656,10 +658,10 @@ describe("the real limiter through the real handler (S7 acceptance)", () => {
     const limiter = createRateLimiter({ store: createMemoryStore() });
     let ip = "198.51.100.1";
     const handle = createChatHandler(deps({ rateLimit: limiter, rateLimitKey: () => ip, checkBot: async () => ({ isBot: false }) }));
-    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "hi" }))).text();
-    expect((await handle(post({ message: "hi" }))).status).toBe(429);
+    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "What does he build?" }))).text();
+    expect((await handle(post({ message: "What does he build?" }))).status).toBe(429);
     ip = "198.51.100.2";
-    expect((await handle(post({ message: "hi" }))).status).toBe(200);
+    expect((await handle(post({ message: "What does he build?" }))).status).toBe(200);
   });
 
   // A bot must not spend a real visitor's slot, asserted against the real counter rather than a spy.
@@ -669,9 +671,9 @@ describe("the real limiter through the real handler (S7 acceptance)", () => {
     const handle = createChatHandler(
       deps({ rateLimit: limiter, rateLimitKey: () => "203.0.113.50", checkBot: async () => ({ isBot }) }),
     );
-    for (let i = 0; i < 5; i += 1) expect((await handle(post({ message: "hi" }))).status).toBe(403);
+    for (let i = 0; i < 5; i += 1) expect((await handle(post({ message: "What does he build?" }))).status).toBe(403);
     isBot = false;
-    const events = await readEvents(await handle(post({ message: "hi" })));
+    const events = await readEvents(await handle(post({ message: "What does he build?" })));
     expect(events[0]!.data).toMatchObject({ used: 1, remaining: 9 });
   });
 });
@@ -700,5 +702,120 @@ describe("the counter on the off-topic path", () => {
     );
     for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "who won in 1986?" }))).text();
     expect((await handle(post({ message: "who won in 1986?" }))).status).toBe(429);
+  });
+});
+
+/**
+ * T10: locally routed input. The order is decided, not open:
+ *   parseChatRequest -> bot check -> rateLimitKey -> input routing -> rate limit -> retrieval -> model.
+ * A routed answer never reaches the limiter and never spends one of the ten messages.
+ */
+describe("locally routed input (T10)", () => {
+  const CONTACT = "How can I get in touch with Richard?";
+
+  const neverCalled = () => {
+    const check = vi.fn(async () => rateVerdict(true));
+    const peek = vi.fn(async () => rateVerdict(true));
+    const retrieveChunks = vi.fn(async () => [chunk("4castly#_intro", "x")]);
+    const languageModel = vi.fn(() => mockModel(answerJson.match(/.{1,16}/g)!));
+    return { check, peek, retrieveChunks, languageModel, overrides: { rateLimit: { check, peek }, retrieveChunks, languageModel } };
+  };
+
+  it.each([["the Contact chip", CONTACT], ["a bare greeting", "hola"]])(
+    "never touches the limiter, retrieval or the model for %s",
+    async (_name, message) => {
+      const spies = neverCalled();
+      const response = await createChatHandler(deps(spies.overrides))(post({ message, locale: "es" }));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(spies.check).not.toHaveBeenCalled();
+      expect(spies.peek).not.toHaveBeenCalled();
+      expect(spies.retrieveChunks).not.toHaveBeenCalled();
+      expect(spies.languageModel).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still sends a normal question through the limiter, retrieval and the model", async () => {
+    const spies = neverCalled();
+    await (await createChatHandler(deps(spies.overrides))(post({ message: "What does he build?" }))).text();
+    expect(spies.check).toHaveBeenCalledTimes(1);
+    expect(spies.retrieveChunks).toHaveBeenCalledTimes(1);
+    expect(spies.languageModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a greeting with a real question attached through the limiter and retrieval", async () => {
+    const spies = neverCalled();
+    await (await createChatHandler(deps(spies.overrides))(post({ message: "hola, qué proyectos tiene?", locale: "es" }))).text();
+    expect(spies.check).toHaveBeenCalledTimes(1);
+    expect(spies.retrieveChunks).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the four corpus chips through the limiter, retrieval and the model", async () => {
+    for (const chip of ["me", "projects", "skills", "experience"] as const) {
+      const spies = neverCalled();
+      await (await createChatHandler(deps(spies.overrides))(post({ message: CHIP_PROMPTS.en[chip] }))).text();
+      expect(spies.check, chip).toHaveBeenCalledTimes(1);
+      expect(spies.retrieveChunks, chip).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("streams the same protocol: sources first, then done, and nothing else", async () => {
+    const response = await createChatHandler(deps())(post({ message: CONTACT }));
+    expect(response.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const events = await readEvents(response);
+    expect(events.map((e) => e.event)).toEqual([CHAT_EVENTS.sources, CHAT_EVENTS.done]);
+    expect(events[0]!.data).toEqual({ ids: [], model: DEFAULT_CHAT_MODEL_ID });
+    expect(events[1]!.data).toEqual({ blocks: [{ type: "contact_card", note: expect.any(String) }], degraded: false });
+  });
+
+  // The window was not consulted, so the counter is not invented. Documented in handler.ts.
+  it("omits the counter fields rather than faking them", async () => {
+    const events = await readEvents(await createChatHandler(deps())(post({ message: "hello" })));
+    for (const field of ["limit", "used", "remaining"]) expect(events[0]!.data).not.toHaveProperty(field);
+  });
+
+  it("answers a greeting in the visitor's language", async () => {
+    const en = await readEvents(await createChatHandler(deps())(post({ message: "hello", locale: "en" })));
+    const es = await readEvents(await createChatHandler(deps())(post({ message: "hola", locale: "es" })));
+    expect(JSON.stringify(en[1]!.data)).toMatch(/projects/i);
+    expect(JSON.stringify(es[1]!.data)).toMatch(/proyectos/i);
+  });
+
+  // Asserted against the REAL limiter and the REAL store rather than a spy: the counter a visitor reads is
+  // the one being enforced, and routed clicks must leave it exactly where it was.
+  it("spends no message from the real window, however many times it is used", async () => {
+    const limiter = createRateLimiter({ store: createMemoryStore() });
+    const handle = createChatHandler(deps({ rateLimit: limiter, rateLimitKey: () => "203.0.113.31" }));
+    for (let i = 0; i < 25; i += 1) await (await handle(post({ message: i % 2 ? "hola" : CONTACT }))).text();
+    expect(await limiter.peek("203.0.113.31")).toMatchObject({ used: 0, remaining: 10 });
+    await (await handle(post({ message: "What does he build?" }))).text();
+    expect(await limiter.peek("203.0.113.31")).toMatchObject({ used: 1, remaining: 9 });
+  });
+
+  it("still answers Contact when the ten messages are spent, because it costs nothing", async () => {
+    const limiter = createRateLimiter({ store: createMemoryStore() });
+    const handle = createChatHandler(deps({ rateLimit: limiter, rateLimitKey: () => "203.0.113.32" }));
+    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "What does he build?" }))).text();
+    expect((await handle(post({ message: "What does he build?" }))).status).toBe(429);
+    const contact = await handle(post({ message: CONTACT }));
+    expect(contact.status).toBe(200);
+    expect((await readEvents(contact))[1]!.data).toMatchObject({ degraded: false });
+  });
+
+  it("keeps the order: a bot is refused before routing, and an unkeyable client is refused before routing", async () => {
+    const bot = await createChatHandler(deps({ checkBot: async () => ({ isBot: true }) }))(post({ message: "hello" }));
+    expect(bot.status).toBe(403);
+    const keyless = await createChatHandler(deps({ rateLimitKey: () => null }))(post({ message: "hello" }));
+    expect(keyless.status).toBe(400);
+  });
+
+  it("validates before routing: an empty greeting-like body is still a 400", async () => {
+    expect((await createChatHandler(deps())(post({ message: "   " }))).status).toBe(400);
+  });
+
+  it("emits a done payload the real client-side validation accepts", async () => {
+    const events = await readEvents(await createChatHandler(deps())(post({ message: CONTACT })));
+    const done = events[1]!.data as { blocks: unknown };
+    expect(parseAnswer({ blocks: done.blocks }).degraded).toBe(false);
   });
 });
