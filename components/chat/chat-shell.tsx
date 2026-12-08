@@ -4,13 +4,17 @@
  * The one client component of the screen (S14): it owns `{ messages, status }`, and shows the home state
  * while there are no messages and the thread after the first one.
  *
- * T11's seam is `thread.tsx` and `blocks.tsx`. This file only wires: a chip and typed text both end in
- * `submit`, which builds the request with `buildChatRequest`, so S6's "same pipeline" is true by
- * construction and not by convention.
+ * T11's seam is `thread.tsx` and `blocks.tsx`. This file only wires: a chip and typed text both end in the
+ * one `submit` of `submit.ts`, which builds the request with `buildChatRequest`, so S6's "same pipeline" is
+ * true by construction and not by convention.
+ *
+ * The request lifecycle itself lives in `submit.ts`, not here. It used to be inline and therefore
+ * unreachable by a test, since this project's test environment is `node` with no renderer (R3-002,
+ * review-7d19dd5a04bc5790). What is left here is markup and state.
  */
-import { useCallback, useEffect, useReducer, useRef } from "react";
-import { fetchCounter, sendChat } from "../../lib/chat/client.ts";
-import { buildChatRequest, type ChatInput as Input, type ChipId } from "../../lib/chat/input.ts";
+import { useCallback, useEffect, useMemo, useReducer } from "react";
+import { fetchCounter } from "../../lib/chat/client.ts";
+import type { ChatInput as Input, ChipId } from "../../lib/chat/input.ts";
 import type { ChatLocale } from "../../lib/chat/request.ts";
 import { ChatInput } from "./chat-input.tsx";
 import { Chips } from "./chips.tsx";
@@ -18,13 +22,17 @@ import { SCREEN_COPY } from "./copy.ts";
 import { CounterLabel } from "./counter.tsx";
 import { HomeScreen } from "./home-screen.tsx";
 import { initialShellState, isHome, shellReducer } from "./shell-state.ts";
+import { createSubmitter } from "./submit.ts";
 import { Thread } from "./thread.tsx";
 
 export function ChatShell({ locale }: { locale: ChatLocale }) {
   const copy = SCREEN_COPY[locale];
   const [state, dispatch] = useReducer(shellReducer, initialShellState);
-  const counter = useRef(0);
-  const inFlight = useRef<AbortController | null>(null);
+  // `dispatch` from `useReducer` is stable, so this is built once per locale and not once per render.
+  const submitter = useMemo(
+    () => createSubmitter({ locale, dispatch, fetch: (...args) => fetch(...args) }),
+    [locale],
+  );
 
   // First paint of the counter. `GET /api/chat/limit` only peeks, so loading the page spends nothing.
   useEffect(() => {
@@ -35,25 +43,9 @@ export function ChatShell({ locale }: { locale: ChatLocale }) {
     return () => controller.abort();
   }, []);
 
-  useEffect(() => () => inFlight.current?.abort(), []);
+  useEffect(() => () => submitter.abort(), [submitter]);
 
-  const submit = useCallback(
-    (input: Input) => {
-      const request = buildChatRequest(input, { locale });
-      const id = `m${(counter.current += 1)}`;
-      dispatch({ type: "submit", id: `${id}u`, text: request.message });
-      inFlight.current?.abort();
-      const controller = new AbortController();
-      inFlight.current = controller;
-      void sendChat({
-        request,
-        fetch: (...args) => fetch(...args),
-        signal: controller.signal,
-        onEvent: (event) => dispatch({ type: "event", id: `${id}a`, event }),
-      });
-    },
-    [locale],
-  );
+  const submit = useCallback((input: Input) => void submitter.submit(input), [submitter]);
 
   const busy = state.status === "streaming";
   const onSubmitText = useCallback((text: string) => submit({ kind: "text", text }), [submit]);

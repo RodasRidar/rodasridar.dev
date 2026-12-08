@@ -182,7 +182,20 @@ export async function readChatResponse(
       } else if (name === CHAT_EVENTS.done && isRecord(data)) {
         // Validated again here. The server already did, but the client renders what it receives and the
         // schema is the only thing standing between a malformed payload and a component that expects shape.
-        onEvent({ type: "done", answer: parseAnswer({ blocks: data.blocks }) });
+        //
+        // The server's own `degraded` flag is OR-ed in rather than recomputed, and this is not belt and
+        // braces: a degraded answer IS a valid single text block by construction, so re-parsing one reports
+        // CLEAN. Dropping the flag made the UI record a fallback as a real answer, and no amount of
+        // re-validation can recover it — only the server knows its model returned prose. Degrading is
+        // one-way: either side saying so makes it so. `reason` exists only on the server's side, so it is
+        // carried when the client did not degrade on its own. (R3-001, review review-7d19dd5a04bc5790.)
+        const parsed = parseAnswer({ blocks: data.blocks });
+        const answer: ParsedAnswer = parsed.degraded
+          ? parsed
+          : data.degraded === true
+            ? { blocks: parsed.blocks, degraded: true, ...(typeof data.reason === "string" ? { reason: data.reason } : {}) }
+            : parsed;
+        onEvent({ type: "done", answer });
         finished = true;
       } else if (name === CHAT_EVENTS.error) {
         onEvent({ type: "error", reason: "pipeline", message: isRecord(data) && typeof data.error === "string" ? data.error : undefined });

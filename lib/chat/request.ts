@@ -8,11 +8,22 @@ import { z } from "zod";
 import { CHAT_MODELS, DEFAULT_CHAT_MODEL_ID, isKnownModelId } from "./models.ts";
 
 /** S9: the corpus is English, the visitor may be reading in either language, and the answer follows them. */
+/**
+ * The message cap, exported because the client needs the SAME number. `chat-input.tsx` carried its own
+ * `maxLength={2000}`, untied to this schema, so changing one would have let the two drift and the textarea
+ * would stop matching what the server accepts (R2-003, review-7d19dd5a04bc5790).
+ */
+export const MESSAGE_MAX_LENGTH = 2000;
+
 export const CHAT_LOCALES = ["en", "es"] as const;
 export type ChatLocale = (typeof CHAT_LOCALES)[number];
 
 export const chatRequestSchema = z.object({
-  message: z.string().trim().min(1, "must not be empty").max(2000, "must be at most 2000 characters"),
+  message: z
+    .string()
+    .trim()
+    .min(1, "must not be empty")
+    .max(MESSAGE_MAX_LENGTH, `must be at most ${MESSAGE_MAX_LENGTH} characters`),
   // The allowlist lives in the schema, so an arbitrary model id is rejected at the boundary rather than
   // deeper in, where it would already be spending the owner's key.
   modelId: z
