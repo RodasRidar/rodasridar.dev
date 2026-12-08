@@ -183,3 +183,52 @@ describe("the rate limiter stays filesystem-free", () => {
     expect(source).not.toMatch(/@upstash|ioredis|from "redis"|from "pg"|@neondatabase/);
   });
 });
+
+/**
+ * A store that never answers, found by the independent verifier of 006de2f. Before the timeout the handler
+ * hung: the visitor waited, and the function instance was held to the platform's own ceiling while being
+ * billed for provisioned memory. A rejection was already handled; silence was not.
+ */
+describe("a store that never answers (verifier of 006de2f)", () => {
+  const silent: WindowStore = {
+    admit: () => new Promise(() => {}),
+    peek: () => new Promise(() => {}),
+  };
+
+  it("fails closed on timeout, exactly as a rejection does", async () => {
+    const limiter = createRateLimiter({ store: silent, timeoutMs: 20 });
+    const verdict = await limiter.check("1.2.3.4");
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.reason).toBe("unavailable");
+  });
+
+  it("times out peek too, so the counter cannot hang a page render", async () => {
+    const limiter = createRateLimiter({ store: silent, timeoutMs: 20 });
+    expect((await limiter.peek("1.2.3.4")).reason).toBe("unavailable");
+  });
+
+  it("answers in roughly the timeout, not in the store's own time", async () => {
+    const limiter = createRateLimiter({ store: silent, timeoutMs: 30 });
+    const started = Date.now();
+    await limiter.check("1.2.3.4");
+    const elapsed = Date.now() - started;
+    // Generous bounds: this asserts the race exists, not the scheduler's precision.
+    expect(elapsed).toBeGreaterThanOrEqual(20);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  // A store answering inside the budget must be unaffected: a timeout that fires anyway would turn every
+  // request into a 503 and the guard into an outage.
+  it("leaves a store that answers in time alone", async () => {
+    const limiter = createRateLimiter({ store: createMemoryStore(), timeoutMs: 1_000 });
+    expect((await limiter.check("1.2.3.4")).allowed).toBe(true);
+  });
+
+  // An uncleared timer keeps Node's event loop alive, holding the very instance this guard releases.
+  // Vitest reports a leaked handle as an unterminated worker, so a regression shows up as a hanging run.
+  it("clears its timer on the success path", async () => {
+    const limiter = createRateLimiter({ store: createMemoryStore(), timeoutMs: 60_000 });
+    await limiter.check("5.6.7.8");
+    await limiter.peek("5.6.7.8");
+  });
+});

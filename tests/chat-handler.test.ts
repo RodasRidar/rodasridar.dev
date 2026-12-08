@@ -4,6 +4,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { CHAT_EVENTS, encodeSseEvent } from "../lib/chat/sse.ts";
 import { createChatHandler, type ChatHandlerDeps } from "../lib/chat/handler.ts";
 import { CHAT_MODELS, DEFAULT_CHAT_MODEL_ID } from "../lib/chat/models.ts";
+import { createMemoryStore, createRateLimiter } from "../lib/chat/ratelimit.ts";
 import type { Retrieved } from "../lib/db/retrieve.ts";
 
 const chunk = (id: string, text: string): Retrieved => ({
@@ -598,5 +599,106 @@ describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
       await createChatHandler(deps({ ...allowAll, retrieveChunks, rateLimit: { check, peek: check } }))(post({ message: "hi" })),
     );
     expect(order).toEqual(["limit", "retrieve"]);
+  });
+});
+
+/**
+ * THE LIMIT, THROUGH THE REAL LIMITER. Everything above stubs `rateLimit`, and the stub wired `peek` to the
+ * same function as `check` — which erased the only distinction that matters. Measured: replacing the
+ * handler's `check` call with `peek` (which never records, so nothing is ever limited) left all 440 tests
+ * green. A suite that stays green while the limit is switched off is not testing the limit.
+ *
+ * So this block injects the real `createRateLimiter` over the real `createMemoryStore` and sends eleven
+ * requests, which is S7's acceptance criterion read literally.
+ */
+describe("the real limiter through the real handler (S7 acceptance)", () => {
+  const realDeps = () =>
+    deps({
+      checkBot: async () => ({ isBot: false }),
+      rateLimitKey: () => "203.0.113.9",
+      rateLimit: createRateLimiter({ store: createMemoryStore() }),
+    });
+
+  it("admits ten and answers the eleventh with 429", async () => {
+    const handle = createChatHandler(realDeps());
+    for (let i = 1; i <= 10; i += 1) {
+      const response = await handle(post({ message: "what does he build?" }));
+      expect(response.status, `request ${i}`).toBe(200);
+      await response.text(); // Drain, or the stream holds the slot's request open.
+    }
+    const eleventh = await handle(post({ message: "what does he build?" }));
+    expect(eleventh.status).toBe(429);
+    expect(eleventh.headers.get("Retry-After")).toBe(String(24 * 60 * 60));
+    expect(await eleventh.json()).toMatchObject({ error: "rate_limited", limit: 10, used: 10, remaining: 0 });
+  });
+
+  it("counts down on the wire, so the counter the visitor reads is the counter being enforced", async () => {
+    const handle = createChatHandler(realDeps());
+    const seen: unknown[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const events = await readEvents(await handle(post({ message: "hi there" })));
+      seen.push(events[0]!.data);
+    }
+    expect(seen[0]).toMatchObject({ used: 1, remaining: 9, limit: 10 });
+    expect(seen[9]).toMatchObject({ used: 10, remaining: 0, limit: 10 });
+  });
+
+  it("pays for no embedding on the eleventh request", async () => {
+    const retrieveChunks = vi.fn(async () => []);
+    const handle = createChatHandler({ ...realDeps(), retrieveChunks });
+    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "hi" }))).text();
+    expect(retrieveChunks).toHaveBeenCalledTimes(10);
+    await handle(post({ message: "hi" }));
+    expect(retrieveChunks).toHaveBeenCalledTimes(10);
+  });
+
+  it("keeps separate addresses in separate windows", async () => {
+    const limiter = createRateLimiter({ store: createMemoryStore() });
+    let ip = "198.51.100.1";
+    const handle = createChatHandler(deps({ rateLimit: limiter, rateLimitKey: () => ip, checkBot: async () => ({ isBot: false }) }));
+    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "hi" }))).text();
+    expect((await handle(post({ message: "hi" }))).status).toBe(429);
+    ip = "198.51.100.2";
+    expect((await handle(post({ message: "hi" }))).status).toBe(200);
+  });
+
+  // A bot must not spend a real visitor's slot, asserted against the real counter rather than a spy.
+  it("does not consume a slot for a request it rejected as a bot", async () => {
+    const limiter = createRateLimiter({ store: createMemoryStore() });
+    let isBot = true;
+    const handle = createChatHandler(
+      deps({ rateLimit: limiter, rateLimitKey: () => "203.0.113.50", checkBot: async () => ({ isBot }) }),
+    );
+    for (let i = 0; i < 5; i += 1) expect((await handle(post({ message: "hi" }))).status).toBe(403);
+    isBot = false;
+    const events = await readEvents(await handle(post({ message: "hi" })));
+    expect(events[0]!.data).toMatchObject({ used: 1, remaining: 9 });
+  });
+});
+
+// The off-topic path sends its own `sources` event, and its counter was unpinned: removing the spread kept
+// the whole suite green (verifier of 006de2f). A refused question still spends a message, so the number the
+// visitor reads has to be right on the path where they got no answer.
+describe("the counter on the off-topic path", () => {
+  const farAway: Retrieved = { ...chunk("x#_intro", "unrelated"), distance: 0.95, similarity: 0.05 };
+
+  it("carries the counter with the empty attribution", async () => {
+    const events = await readEvents(
+      await createChatHandler(deps({ retrieveChunks: async () => [farAway] }))(post({ message: "who won in 1986?" })),
+    );
+    expect(events[0]!.event).toBe(CHAT_EVENTS.sources);
+    expect(events[0]!.data).toMatchObject({ ids: [], limit: 10, used: 1, remaining: 9 });
+  });
+
+  it("spends a real slot, so a visitor cannot probe off topic for free", async () => {
+    const handle = createChatHandler(
+      deps({
+        retrieveChunks: async () => [farAway],
+        rateLimit: createRateLimiter({ store: createMemoryStore() }),
+        rateLimitKey: () => "203.0.113.77",
+      }),
+    );
+    for (let i = 0; i < 10; i += 1) await (await handle(post({ message: "who won in 1986?" }))).text();
+    expect((await handle(post({ message: "who won in 1986?" }))).status).toBe(429);
   });
 });

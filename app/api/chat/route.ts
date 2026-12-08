@@ -22,7 +22,7 @@
 import { checkBotId } from "botid/server";
 import { getDb } from "../../../lib/db/client.ts";
 import { retrieve } from "../../../lib/db/retrieve.ts";
-import { clientIp } from "../../../lib/chat/client-ip.ts";
+import { clientIp, ipBucket } from "../../../lib/chat/client-ip.ts";
 import { createChatHandler, type BotVerdict } from "../../../lib/chat/handler.ts";
 import { createChatProvider } from "../../../lib/chat/provider.ts";
 import { createRateLimiter } from "../../../lib/chat/ratelimit.ts";
@@ -70,8 +70,10 @@ async function checkBot(): Promise<BotVerdict> {
  */
 function rateLimitKey(request: Request): string | null {
   const ip = clientIp(request);
-  if (onVercel) return ip ?? null;
-  return ip ?? "local-development";
+  // `ipBucket` is what makes the key a bucket rather than an address: an IPv6 client owns a whole /64 and
+  // would otherwise get a fresh window per address it picks. The tradeoff is documented where it is made.
+  if (ip !== undefined) return ipBucket(ip);
+  return onVercel ? null : "local-development";
 }
 
 const handler = createChatHandler({
