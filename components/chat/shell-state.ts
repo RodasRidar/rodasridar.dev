@@ -30,6 +30,17 @@ export type ShellState = {
   status: ChatStatus;
   /** `null` until the server has said anything about it; see `mergeCounter`. */
   counter: Counter | null;
+  /**
+   * True once a reading came from the answer stream (`sources` or a 429), which makes any later peek stale.
+   *
+   * The shell fires `GET /api/chat/limit` on mount and a submit independently produces a `sources` event
+   * carrying a fresher counter, and nothing orders the two. A slow peek landing after that event replaced
+   * `used: 1` with the pre-admit `used: 0`, so the footer showed one message fewer than the server was
+   * enforcing — the opposite of what the endpoint exists for. A peek is never NEWER than a stream reading,
+   * so it may fill an empty counter and never overwrite one the stream set. Aborting the mount fetch on
+   * submit does not fix this: the response can already have resolved. (R4-001, review-7d19dd5a04bc5790.)
+   */
+  counterFromStream: boolean;
   /** Present only while `status` is `limit`: the facts the limit card needs. */
   limit: LimitState | null;
   /** Attribution for the answer being written, known before the first token (S3). */
@@ -40,6 +51,7 @@ export const initialShellState: ShellState = {
   messages: [],
   status: "idle",
   counter: null,
+  counterFromStream: false,
   limit: null,
   pendingSources: [],
 };
@@ -63,13 +75,22 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         pendingSources: [],
       };
     case "counter":
-      // From `GET /api/chat/limit`. A failed read must not erase a number the screen already has.
-      return action.counter === null ? state : { ...state, counter: mergeCounter(state.counter, action.counter) };
+      // From `GET /api/chat/limit`. A failed read must not erase a number the screen already has, and a
+      // late one must not replace a fresher stream reading (see `counterFromStream`).
+      if (action.counter === null || state.counterFromStream) return state;
+      return { ...state, counter: mergeCounter(state.counter, action.counter) };
     case "event": {
       const event = action.event;
       switch (event.type) {
         case "sources":
-          return { ...state, counter: mergeCounter(state.counter, event.counter), pendingSources: event.ids };
+          // A routed answer omits the counter fields, so `mergeCounter` returns the previous value. The
+          // flag is still set: the stream has spoken, and the peek that may still be in flight is older.
+          return {
+            ...state,
+            counter: mergeCounter(state.counter, event.counter),
+            counterFromStream: true,
+            pendingSources: event.ids,
+          };
         case "answer":
           return state; // T11 renders partials; T10 shows the cursor until `done` replaces them.
         case "done":
@@ -89,7 +110,14 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
             pendingSources: [],
           };
         case "limit":
-          return { ...state, status: "limit", limit: event.limit, counter: counterFromLimit(event.limit), pendingSources: [] };
+          return {
+            ...state,
+            status: "limit",
+            limit: event.limit,
+            counter: counterFromLimit(event.limit),
+            counterFromStream: true,
+            pendingSources: [],
+          };
         case "unavailable":
           return { ...state, status: "unavailable", pendingSources: [] };
         case "error":

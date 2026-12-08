@@ -2,8 +2,10 @@
 
 /**
  * The five chips (S6). `variant="cards"` is the home screen's large cards with icons; `variant="pills"` is
- * the chat dock's compact horizontal scroller, which T11 mounts. One component, two layouts, one `onPick`:
- * a chip never has a code path of its own.
+ * the chat dock's compact horizontal scroller. BOTH are mounted by `chat-shell.tsx` already: the pills ship
+ * unstyled-but-tokened so the dock works, and T11 restyles them rather than mounting them. The comment here
+ * used to say T11 mounts the pills, which would have had T11 looking for dead code (R2-002,
+ * review-7d19dd5a04bc5790). One component, two layouts, one `onPick`: a chip never has a code path of its own.
  */
 import { CHIP_IDS, type ChipId } from "../../lib/chat/input.ts";
 import { ChipIcon } from "./chip-icons.tsx";
