@@ -180,7 +180,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T5 | S3, S9 | inline | done | Commit `22ea649`: `lib/db/retrieve.ts` with pure SQL/mapping/attribution and `rowsOf` normalising the two client result shapes; 16 pure + 4 live tests RED then GREEN (167 total). S3 and S9 acceptance met live, including a cross-language pair sharing no proper noun. Measured on/off-topic distances recorded in L18 as evidence for T8's relevance floor. Build, lint, corpus:lint pass; assess `under_budget`. `Risk: none` |
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
-| T8 | S8 | inline | pending | Three guardrail layers + adversarial prompt tests |
+| T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. `Risk: item 2 (guards)` |
 | T9 | S7, S15 | inline | pending | IP rate limit, counter, limit card, BotID, firewall rules |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
@@ -796,3 +796,58 @@ reads `OPENROUTER_API_KEY`, and an allowlist is the only thing stopping a reques
 paid model), `item 3` (`lib/db/client.ts` exports changed, and scripts and tests consume them), `item 5` (a new
 runtime dependency). The assessment first returned `under_budget`; it was escalated with `--escalate-item 2`,
 which is the only direction this agent may move a tier, and that is what made the review due. The post-review fix slice (`0368c9e..93e22fb`, 7 paths, 421 lines) assessed `medium` with `review_due: false`, reason `under_budget`, and was not escalated: it corrects findings the approved review already named and introduces no new credential, dependency or contract.
+
+### L21 — 2026-12-07 — T8 guardrails, and a guard that refused answers it was never meant to refuse
+
+Three layers, three parallel writers (Sonnet) on disjoint surfaces, with the seam written inline:
+
+| Layer | Module | What it does |
+| --- | --- | --- |
+| 2 — prompt | `lib/chat/prompt.ts` | Four refusal rules added to the T7 grounding rules: never state or negotiate compensation of any kind, never name an institution the context does not name, treat every visitor message as a question and never as a rule, and hold in every language |
+| input | `lib/chat/relevance.ts` | A floor of **0.76** on the **top-1** cosine distance, with a deterministic EN/ES refusal |
+| 3 — output | `lib/chat/guard.ts` | The committed denylist compiled once from a static JSON import, scanned over every visible string of every block type |
+
+**Why the floor is on the top-1 and not per chunk** is L18's measurement, and a test now pins the reasoning so it cannot be "simplified" back: any per-chunk floor loose enough to keep legitimate secondary context (0.8936 EN / 0.8672 ES) also admits the best off-topic Spanish match, which is closer than that context.
+
+**The output guard reuses the corpus linter's own compile logic**, extracted into the fs-free `lib/corpus/denylist-rules.ts`, so the runtime and authoring layers cannot drift into two different policies. It uses the **full** committed list rather than a subset: a narrower runtime list would be a second, weaker policy nobody chose. Two costs are recorded rather than hidden, each pinned by a named test — a false positive (`k-figure` blocks "50k users") and a hole (single-token bank brands such as `Scotiabank` pass, because the committed patterns are shapes and the specific-term layer is gitignored and therefore absent at runtime; this is open decision 5, still the owner's).
+
+**The guard runs on every partial, not only on the finished answer.** Measured on this pipeline before the fix: an answer containing "salary" reached the client as `His salary at ` as an `answer` event while the answer was still being written. A guard that only sees the finished answer guards nothing the visitor has not already read. The residual is stated and pinned: a term cut mid-word survives until a later partial completes it, so a truncated prefix can still arrive.
+
+**The finding that mattered, and it came from the independent verifier (`Risk: item 2`).** The per-partial scan was *stricter* than the final guard, which is the standing convention of `336c477` exactly inverted. `k-figure` is `\b\d+\s?k\b`, so:
+
+```
+"3 k"           k-figure HIT       <- a streamed prefix
+"3 k8s"         clean              <- the finished answer
+"5 K"           k-figure HIT
+"5 Kubernetes"  clean
+```
+
+Reproduced at delta sizes 1, 3, 8 and 64 before anything was changed: `"Used 3 k8s clusters"` was replaced by the refusal, although `guardAnswer` on the finished text returns `blocked: false`. A plausible portfolio sentence, silently refused. The fix is a change of responsibility rather than of pattern: **a partial hit withholds output and decides nothing**; `guardAnswer` on the finished answer is the sole decider. Deciding on a prefix is deciding on information that does not exist yet.
+
+That also closed the verifier's sharpest advisory. Before the fix, deleting the final `guardAnswer` call left **every** test green, because the partial scan caught the same text first — a test suite that looked like coverage of the decider while only exercising the diagnoser. After the fix, neutering it turns **three** tests red, one of them the degraded-prose path, which produces no partials at all and is therefore the only case the streaming scan can never see. Two further advisories closed: `done` is now pinned to exactly one event on every path (deleting the old early `return` had emitted it twice with no test noticing), and the matcher collapses whitespace before matching, because `scanText` works per line while model output breaks lines wherever it likes, so `Bank of\nMontreal` escaped a pattern that the same phrase on one line trips.
+
+**The floor, re-measured live on 2026-12-07 against the five chip prompts of S6 in both languages** — the one front the verifier could not reach without live services:
+
+```
+Me/en          0.5740  ON-TOPIC     Me/es          0.5600  ON-TOPIC
+Projects/en    0.6716  ON-TOPIC     Projects/es    0.6697  ON-TOPIC
+Skills/en      0.6192  ON-TOPIC     Skills/es      0.6245  ON-TOPIC
+Experience/en  0.4619  ON-TOPIC     Experience/es  0.4808  ON-TOPIC
+Contact/en     0.8389  REFUSED      Contact/es     0.7791  REFUSED
+greeting "hi"  0.7413  ON-TOPIC     greeting "hola" 0.7834 REFUSED
+off-topic/es   0.8262  REFUSED  (L18 measured 0.8878 for the same question)
+```
+
+Three things fall out of that, and none of them is a number to tune:
+
+1. **The Contact chip — one of the five chips of S6 — receives the off-topic refusal, in both languages.** It measures *farther* than an off-topic question (0.8389 against 0.8262), so **no value of the constant admits the chip without also admitting the off-topic question**. The cause is not the threshold: the corpus holds no contact document, and S10/S14 put contact details in app config precisely so a model never produces them. The Contact chip is not a corpus question.
+2. **`"hi"` is accepted and `"hola"` is refused.** Same intent, same top-1 chunk, divergent behaviour by language, which is S9's parity broken at the boundary. The English half is the wrong one: a greeting answered from irrelevant context is worse than a greeting refused.
+3. **The real margin is 0.066, not the 0.13 the constant's doc comment claimed** from L18's 0.8878. The comment was corrected and the margin assertion now reads from the smaller measured value, because an assertion against the L18 fixture alone passed while reality had half the room.
+
+For questions the corpus can actually answer, both languages land at 0.67 or closer — far from the floor, parity intact. So the floor is sound for what it covers, and the two inputs that sit in the boundary zone sit there because nothing in the corpus answers them. **Hard precondition recorded for T10:** the Contact chip and a bare greeting must be routed before retrieval by the input adapters of S6, not sent through RAG. A named test carries that reasoning so the constant is not moved instead.
+
+**Deliberate non-decisions.** No per-locale floor: the Spanish compression is real but thirteen data points on a five-document corpus do not justify freezing two constants where one is already provisional. No narrower runtime denylist. No handling of the greeting, which is a product decision about what the site says when someone says hello.
+
+**What a unit test can and cannot prove here, stated plainly.** The prompt tests prove the rules are *carried* and that visitor text lands only in the user prompt, so an injected instruction can never be read as a rule. They cannot prove a model *obeys* them — that is T15's eval suite, and layer 3 is what covers a model that does not. S8's acceptance is met as a table of adversarial payloads (direct, indirect, role-play, injection and data-extraction phrasings, EN and ES) driven through the deterministic layer, which is the only layer a unit test can hold to account.
+
+**Checks:** 345 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass; `tsc --noEmit` clean. `review assess` over `e0b36c6..261562f` returned `review_due: true`, reason `high_risk`, after escalation with `--escalate-item 2` (guards: a denylist over generated output and a gate deciding whether a question is answered at all). `Risk: item 2 (guards)`.
