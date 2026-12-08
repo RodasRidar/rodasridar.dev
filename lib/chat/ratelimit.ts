@@ -141,7 +141,23 @@ export interface RateLimiterOptions {
   clock?: () => number;
   limit?: number;
   windowMs?: number;
+  /** How long a store call may take before it counts as unavailable. See the timeout note below. */
+  timeoutMs?: number;
 }
+
+/**
+ * A store that never answers is a worse outage than one that fails.
+ *
+ * Found by the independent verifier of 006de2f: with no timeout, a store promise that never resolves made
+ * the route hang instead of answering. The visitor waits, the function instance is held until the platform's
+ * own 300s ceiling, and provisioned memory is billed the whole time — for a request that was never going to
+ * be answered. A rejection, by contrast, was already handled in a few milliseconds.
+ *
+ * Three seconds, because this call sits in front of a chat answer that takes seconds anyway, and a store
+ * that needs longer than this to say yes is not working. Timing out falls the same way a rejection does:
+ * closed, `unavailable`, 503 — never open.
+ */
+export const RATE_LIMIT_STORE_TIMEOUT_MS = 3_000;
 
 export interface RateLimiter {
   /** Counts this request if it is allowed. Never throws. */
@@ -162,13 +178,37 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
   const clock = options.clock ?? Date.now;
   const limit = options.limit ?? RATE_LIMIT_MAX;
   const windowMs = options.windowMs ?? RATE_LIMIT_WINDOW_MS;
+  const timeoutMs = options.timeoutMs ?? RATE_LIMIT_STORE_TIMEOUT_MS;
   const unavailable: RateLimitVerdict = { allowed: false, reason: "unavailable", limit };
+
+  /**
+   * `Promise.race` against a timer. The timer is cleared on both outcomes: an uncleared one keeps the Node
+   * event loop alive and would hold the very function instance this guard exists to release.
+   *
+   * A store call that loses the race is NOT cancelled — `WindowStore` has no cancellation in its contract,
+   * and a backend adapter may already have written. That is why a timed-out call is treated as `unavailable`
+   * rather than as "not counted": the slot may or may not have been consumed, and the only safe reading of
+   * "I do not know" on a paid endpoint is to refuse.
+   */
+  async function within<T>(work: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error("rate limit store timed out")), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
 
   return {
     async check(ip) {
       const now = clock();
       try {
-        const { admitted, timestamps } = await store.admit(KEY_PREFIX + ip, now, windowMs, limit);
+        const { admitted, timestamps } = await within(store.admit(KEY_PREFIX + ip, now, windowMs, limit));
         return verdictFrom(admitted, timestamps, now, limit, windowMs);
       } catch {
         return unavailable;
@@ -177,7 +217,7 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
     async peek(ip) {
       const now = clock();
       try {
-        const timestamps = await store.peek(KEY_PREFIX + ip, now, windowMs);
+        const timestamps = await within(store.peek(KEY_PREFIX + ip, now, windowMs));
         return verdictFrom(timestamps.length < limit, timestamps, now, limit, windowMs);
       } catch {
         return unavailable;
