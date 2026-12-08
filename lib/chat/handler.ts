@@ -22,17 +22,17 @@
  * S8's guardrails are APPLIED here; they are decided elsewhere (relevance.ts, guard.ts, prompt.ts):
  *
  *   relevance floor  before generation, so an off-topic question costs no model call
- *   output guard     on every partial AND on the final answer
+ *   output guard     scanned on every partial, DECIDED once on the final answer
  *
  * A blocked answer is a FOURTH outcome, and it is deliberately not reported as any of the three above: it is
  * neither a formatting problem, nor a broken pipeline, nor a visitor who left.
  */
 import { Output, streamText, type LanguageModel } from "ai";
-import { guardAnswer, REFUSAL_TEXT, scanPartial } from "./guard.ts";
+import { guardAnswer, scanPartial } from "./guard.ts";
 import { buildPrompt } from "./prompt.ts";
 import { assessRelevance, offTopicAnswer } from "./relevance.ts";
 import { parseChatRequest } from "./request.ts";
-import { answerSchema, textBlock } from "./response.ts";
+import { answerSchema } from "./response.ts";
 import { resolveAnswer } from "./stream.ts";
 import { CHAT_EVENTS, encodeSseEvent, SSE_HEADERS } from "./sse.ts";
 import { attributionIds, type Retrieved } from "../db/retrieve.ts";
@@ -121,41 +121,40 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           // The guard runs on each partial BEFORE it is forwarded. Measured on this very pipeline, an answer
           // containing "salary" reached the client as `His salary at ` while the final answer was still
           // being written, so checking only the finished answer guards nothing the visitor has not read.
-          let blockedRules: string[] | undefined;
+          // A partial hit WITHHOLDS output; it does not decide. A pattern can match a prefix that the
+          // finished text does not: `k-figure` is `\b\d+\s?k\b`, so the streamed "3 k" matches while the
+          // completed "3 k8s" does not. Deciding on the prefix made this scan stricter than the final guard
+          // and refused valid answers — the convention of 336c477 inverted, found by the verifier of
+          // 261562f. So once a partial trips, streaming stops and `guardAnswer` alone rules on the result.
+          let suppressed = false;
           for await (const partial of result.partialOutputStream) {
-            const hits = scanPartial(partial);
-            if (hits.length > 0) {
-              blockedRules = hits;
-              break;
+            if (suppressed) continue;
+            if (scanPartial(partial).length > 0) {
+              suppressed = true;
+              continue;
             }
             send(CHAT_EVENTS.answer, partial);
-          }
-
-          if (blockedRules !== undefined) {
-            // Rule names only, never the matched text: the same privacy rule the corpus linter follows.
-            console.warn("[chat] answer blocked by the output guard:", blockedRules.join(", "));
-            // The generation is abandoned, so stop paying for the rest of it. This sets `upstream.signal`,
-            // which is why the branch returns here instead of falling through to the catch below, where an
-            // aborted signal reads as a visitor who closed the tab.
-            upstream.abort();
-            // `done` is the final answer by contract (T7), so the client replaces the partials it already
-            // rendered. The partials it received are clean; the one that tripped the guard was never sent.
-            send(CHAT_EVENTS.done, { blocks: [textBlock(REFUSAL_TEXT)], degraded: false });
-            return;
           }
 
           // Checked BEFORE resolving the answer: a provider failure is not a formatting problem.
           if (streamError !== undefined) throw streamError;
 
+          // The only decider. Reached on every path, including degraded prose, which produces no partials
+          // at all and is therefore the one case the streaming scan can never see.
           const answer = guardAnswer(await resolveAnswer(result));
           // `reason` is documented in response.ts as being for logs and traces, so it stays server-side.
           // A model that quietly stops honouring the schema has to be countable from the backend.
           if (answer.degraded) console.warn("[chat] degraded answer:", answer.reason);
-          // Still checked after the partial scan: a term cut mid-word survives every partial it spans, so
-          // the final answer is the only place the completed term is certain to be visible.
           if (answer.blocked) {
+            // Rule names only, never the matched text: the same privacy rule the corpus linter follows.
             console.warn("[chat] answer blocked by the output guard:", answer.rules.join(", "));
+          } else if (suppressed) {
+            // Worth counting in T14: it means a pattern is matching prefixes of answers that are fine, and
+            // the visitor saw the answer appear all at once instead of streaming.
+            console.info("[chat] partial stream suppressed by a prefix the finished answer did not confirm");
           }
+          // `done` carries the final answer by contract (T7), so a client that rendered partials replaces
+          // them here. Sent exactly once on every path.
           send(CHAT_EVENTS.done, { blocks: answer.blocks, degraded: answer.degraded });
         } catch (error) {
           if (clientGone || request.signal.aborted || upstream.signal.aborted) {

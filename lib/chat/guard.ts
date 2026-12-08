@@ -50,9 +50,20 @@ const visibleStrings: { [T in AnswerBlockType]: (block: Extract<AnswerBlock, { t
 /** The block types the guard scans; the tests assert it equals `ANSWER_BLOCK_TYPES`. */
 export const GUARDED_BLOCK_TYPES = Object.keys(visibleStrings) as AnswerBlockType[];
 
+/**
+ * The single matcher for BOTH the streaming scan and the final guard. They must never diverge: a scan that
+ * is stricter than the decider replaces valid answers with a refusal, and one that is looser lets the
+ * refusal arrive after the text it was meant to withhold (origin 336c477, and the verifier of 261562f).
+ *
+ * Whitespace is collapsed first. `scanText` matches per line, which is right for a corpus file, but model
+ * output breaks lines wherever it likes, so `Bank of\nMontreal` would escape a pattern that the same phrase
+ * on one line trips.
+ */
 function rulesHitBy(strings: Iterable<string>): string[] {
   const names = new Set<string>();
-  for (const text of strings) for (const hit of scanText(text, denylist)) names.add(hit.rule);
+  for (const text of strings) {
+    for (const hit of scanText(text.replace(/\s+/g, " "), denylist)) names.add(hit.rule);
+  }
   return [...names];
 }
 
