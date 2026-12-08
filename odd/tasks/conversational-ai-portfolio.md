@@ -76,7 +76,7 @@ Ten messages per IP, as the design states: `10 / 10 messages used for this IP`.
 
 - A live counter is visible in the home footer and in the chat dock.
 - On exhaustion, a non-hostile card appears with the booking CTA, matching the design's copy intent.
-- Implemented with a free-tier Redis (Upstash) sliding window; the limit is enforced server-side in the route handler, never in the client.
+- Implemented as a sliding window over the project's existing Neon Postgres; the limit is enforced server-side in the route handler, never in the client. (Changed 2026-12-07 on the owner's decision; this bullet previously named a free-tier Upstash Redis. See L25.)
 - Acceptance: request 11 from the same IP returns 429 and the UI renders the limit card.
 
 ### S8 — Guardrails, in three layers
@@ -181,7 +181,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
-| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates on the route), `017f11b` (independent verification fixes). 470 tests; build, lint, corpus:lint, tsc pass. Independent verifier (item 2): no unmet spec item, three real holes (see L24). BLOCKED on one owner decision: no durable window store is provisioned, so a deployed request answers 503 by design (see L23). Vercel Firewall rules for burst traffic still open. `Risk: item 2 (guards), item 5 (botid dependency)` |
+| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates), `017f11b` (verification fixes), `558b2de` (Neon window store, migration 0002). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2): no unmet spec item, three real holes (L24). S7 unblocked on the owner's decision (L25): the window runs on Neon, atomicity proven with 25 concurrent requests. REMAINING: Vercel Firewall rules for burst traffic (S15), and the four-lens review of the finished guard. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency)` |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
@@ -1035,3 +1035,79 @@ would fail on a cold checkout: T15 must order `next build` (or `next typegen`) b
 high_risk`, so a four-lens review is owed. It is not run yet, on purpose: T9's guard is still incomplete
 without the durable store, and reviewing two thirds of a security boundary invites a second review of the
 same code. The review runs once the store adapter lands and the slice is whole.
+
+### L25 — 2026-12-07 — Requirement change: the window runs on Neon, not Upstash
+
+Asked which store the per-IP window should run on, with the tradeoff stated: Neon is already provisioned and
+the required atomicity is one SQL statement, while Upstash is what S7's own text named and would need a Lua
+script plus a new third-party resource.
+
+Richard, verbatim: *"Neon, ya está"*
+
+So **S7's third bullet is rewritten** and nothing else in the spec changes. The Upstash wording was mine,
+written before the corpus database existed in this shape, and it was the weaker of the two choices: Neon
+adds no account, no secret and no integration to maintain, and the same request already talks to it for
+retrieval. T9 stays open, with only its store task reopened.
+
+**No third-party resource was provisioned and no `.env` file was touched.** The adapter reads
+`DATABASE_URL`, which the project already sets.
+
+### L26 — 2026-12-07 — The Neon window store, and the claim that had to be measured
+
+**The atomicity argument, which decided the whole shape.** `WindowStore.admit` requires prune, count and
+conditional insert to be ONE atomic step. A row per request cannot give that under READ COMMITTED: two
+concurrent statements both read nine entries and both insert, so eleven requests get through. So the table
+holds **one row per bucket** with the window as a `bigint[]`, and `insert ... on conflict do update` takes a
+row lock — the second writer waits for the first to commit, and Postgres then re-evaluates the update
+against the latest committed row version.
+
+That is Postgres's documented behaviour, and **documentation is not evidence**. The live test fires 25
+concurrent requests at one bucket through the POOLED client, where each statement is its own transaction,
+and **exactly ten are admitted**. Without the row lock every one of them would read an empty window.
+
+**The second-definition problem, and the differential test for it.** The in-window rule (`t > now -
+windowMs`) now exists twice: in `evaluateWindow`, pure TypeScript, and in the SQL. Two spellings of one rule
+drift, and a one-millisecond disagreement at the boundary would never show itself in production. So the live
+test runs both over the same twelve inputs — empty, one short of the limit, exactly the limit, over the
+limit, all expired, mixed, an entry stamped `now`, a full window of identical timestamps, and the boundary
+from both sides — with `evaluateWindow` as the oracle and the SQL as the thing under test.
+
+**THE BUG MY OWN TEST FOUND, before any database was involved.** Reading the window back is where the
+dangerous failure lives: a timestamp that becomes `NaN` is filtered out of every window, so the window reads
+as empty and every request is allowed — the limit silently off. I checked the value and not the type, and
+`Number(null)` is `0`, which is a perfectly safe integer. So a NULL element became a timestamp of zero,
+pruned as ancient, and quietly lowered the count. The type is now checked first, and the migration carries
+`check (array_position(hits, null) is null)` for the same thing one layer down, because `bigint[] not null`
+constrains the array and never its elements. Anything unreadable throws, and the limiter turns a throw into
+503: **a window that cannot be read is an outage, never an empty window.**
+
+**An observed behaviour worth pinning rather than discovering.** A window already over the limit is refused
+and left alone, not trimmed down. Trimming would discard the oldest entries, and those are exactly the ones
+whose expiry decides when the visitor gets back in, so a trim would quietly extend their lockout. The only
+way to reach that state is a limit that used to be higher, and the entries age out on their own. The honest
+cost: `used` reads above `limit` until they do, so the counter would say "40 / 10" for one window after a
+limit is lowered. My first version of that test asserted a trim and failed — the expectation was wrong, not
+the code.
+
+**Local development uses Neon too**, whenever a `DATABASE_URL` is set. Memory locally and Postgres deployed
+would make development differ from production in exactly the component whose failures are concurrency and
+persistence — the bugs that do not reproduce locally. The cost is one extra row, because the route keys every
+local request as `local-development`. A deployment with no database still gets the failing store and 503.
+
+**Migration 0002 is applied to the real database.** It was applied as a side effect of the live test's
+`runMigrations` call, which is how the suite gets the schema it needs; verified afterwards —
+`schema_migrations` records it, `chat_rate_limit` holds 0 rows, and no `chat_rate_limit_test_*` scratch
+tables were left behind. The migration is additive: it creates one table and touches no existing data.
+
+**The table name is interpolated** into the statement so the live test can run against a scratch clone, as
+`buildRetrieveSql` already does, and is therefore validated with `/^[a-z_][a-z0-9_]*$/` rather than trusted.
+Nothing in the app passes one, but an interpolated identifier reaching SQL unchecked is the shape of an
+injection and the check costs a line.
+
+**Deliberately not guarded.** Dropping the runner factory from `resolveWindowStore` would silently fall back
+to the failing store — except it is not silent: every request answers 503 and the route logs that the limit
+is not durable. It fails loudly in the safe direction, so it gets no trip wire.
+
+**Still open in T9:** Vercel Firewall rules for burst traffic (S15), which need dashboard or API access and
+change account-level configuration, and the four-lens review, which is now worth running because the guard
+is finally whole.
