@@ -8,12 +8,14 @@
  * S1: the default Node.js runtime on Fluid Compute. There is deliberately no `export const runtime = "edge"`;
  * SSE streams from the Node runtime with no configuration, and the Edge runtime is deprecated.
  *
- * STILL NOT READY FOR A PUBLIC DEPLOYMENT. T9 wired the bot check, the per-IP key and the rate limit, but no
- * durable window store is configured yet, so `resolveWindowStore` hands the limiter a store that fails and
- * every deployed request answers 503 (see ratelimit-store.ts for why that is the correct answer rather than
- * falling back to memory). The endpoint is therefore safe to deploy and useless to deploy, in that order.
- * S15's firewall half — burst traffic — is also still open, and `OPENROUTER_API_KEY` is absent from the
- * project environment.
+ * The rate limit runs on the Neon Postgres this project already uses (S7, changed from Upstash on the
+ * owner's decision; see L25). A deployment with no DATABASE_URL gets a store that fails every call, so every
+ * request answers 503 rather than running on a per-process counter that bounds nothing — the reasoning is in
+ * ratelimit-store.ts.
+ *
+ * STILL MISSING BEFORE A PUBLIC DEPLOYMENT: S15's firewall half (Vercel Firewall rules for burst traffic),
+ * and `OPENROUTER_API_KEY`, which is absent from the project environment and would make every chat request
+ * answer `error`.
  *
  * There is also no `export const dynamic`: this project runs with `cacheComponents`, which rejects that
  * segment config outright ("Route segment config \"dynamic\" is not compatible with
@@ -31,7 +33,12 @@ import { resolveWindowStore } from "../../../lib/chat/ratelimit-store.ts";
 /** Set on every Vercel deployment, production and preview alike. Absent locally. */
 const onVercel = process.env.VERCEL_ENV !== undefined;
 
-const { store, durable, reason } = resolveWindowStore({ VERCEL_ENV: process.env.VERCEL_ENV });
+// The runner is a factory on purpose: `getDb()` reads DATABASE_URL, and building it at module load would
+// break `next build` without credentials. Resolution reads only whether the variable is set.
+const { store, durable, reason } = resolveWindowStore(
+  { VERCEL_ENV: process.env.VERCEL_ENV, DATABASE_URL: process.env.DATABASE_URL },
+  getDb,
+);
 if (!durable) console.warn(`[chat] rate limit is not durable: ${reason}`);
 
 const rateLimit = createRateLimiter({ store });

@@ -5,7 +5,7 @@ import { createRateLimiter } from "../lib/chat/ratelimit.ts";
 
 describe("window store resolution (T9, S7)", () => {
   it("uses an in-process store off Vercel, where one process is the whole deployment", async () => {
-    const resolved = resolveWindowStore({ VERCEL_ENV: undefined });
+    const resolved = resolveWindowStore({ VERCEL_ENV: undefined, DATABASE_URL: undefined });
     const limiter = createRateLimiter({ store: resolved.store });
     expect((await limiter.check("1.2.3.4")).allowed).toBe(true);
   });
@@ -14,7 +14,7 @@ describe("window store resolution (T9, S7)", () => {
   // unconfigured deployment refuses rather than permits. If this test ever goes green the other way, the
   // deployed endpoint has a limit that counts to ten per instance per lifetime, which bounds nothing.
   it.each(["production", "preview", "development"])("refuses on Vercel (%s) while no durable store exists", async (env) => {
-    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: env }).store });
+    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: env, DATABASE_URL: undefined }).store });
     const verdict = await limiter.check("1.2.3.4");
     expect(verdict.allowed).toBe(false);
     expect(verdict.reason).toBe("unavailable");
@@ -22,12 +22,12 @@ describe("window store resolution (T9, S7)", () => {
 
   it("never reports a store as durable while none is configured", () => {
     for (const env of [undefined, "production", "preview"]) {
-      expect(resolveWindowStore({ VERCEL_ENV: env }).durable).toBe(false);
+      expect(resolveWindowStore({ VERCEL_ENV: env, DATABASE_URL: undefined }).durable).toBe(false);
     }
   });
 
   it("counts an in-process window across calls, so local development behaves like the real thing", async () => {
-    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: undefined }).store });
+    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: undefined, DATABASE_URL: undefined }).store });
     for (let i = 0; i < 10; i += 1) expect((await limiter.check("9.9.9.9")).allowed).toBe(true);
     const eleventh = await limiter.check("9.9.9.9");
     expect(eleventh.allowed).toBe(false);
@@ -79,12 +79,60 @@ describe("T9 wiring trip wires (structural)", () => {
 // a deployment that sets the variable to "" gets a real ceiling or a per-process counter.
 describe("the Vercel check is presence, not truthiness", () => {
   it("treats an empty VERCEL_ENV as being on Vercel, which is the safe reading", async () => {
-    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: "" }).store });
+    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: "", DATABASE_URL: undefined }).store });
     expect((await limiter.check("1.2.3.4")).reason).toBe("unavailable");
   });
 
   it("uses memory only when the variable is genuinely absent", async () => {
     const limiter = createRateLimiter({ store: resolveWindowStore({}).store });
     expect((await limiter.check("1.2.3.4")).allowed).toBe(true);
+  });
+});
+
+/**
+ * The Neon branch. The adapter's own behaviour is covered in chat-ratelimit-neon (offline) and
+ * chat-ratelimit-live (against the real database); here the only question is whether resolution PICKS it,
+ * and reports itself as durable when it does — because `durable: false` is what makes the route warn.
+ */
+describe("resolving the Neon store (S7 after L25)", () => {
+  const runner = () => ({ query: async () => [{ hits: [], admitted: true }] });
+
+  it("uses Neon whenever a DATABASE_URL is set, deployed or not", () => {
+    for (const env of [undefined, "production", "preview", "development"]) {
+      const resolved = resolveWindowStore({ VERCEL_ENV: env, DATABASE_URL: "postgres://x" }, runner);
+      expect(resolved.durable, `VERCEL_ENV=${String(env)}`).toBe(true);
+      expect(resolved.reason).toMatch(/Neon/);
+    }
+  });
+
+  it("admits through the resolved store, so the wiring is not merely shaped right", async () => {
+    const { store } = resolveWindowStore({ DATABASE_URL: "postgres://x" }, runner);
+    expect(await store.admit("k", 1, 1_000, 10)).toEqual({ admitted: true, timestamps: [] });
+  });
+
+  // A blank value is not a configured database. Treating it as one would hand the adapter a client that
+  // throws on every call, which reads as an outage rather than as the misconfiguration it is.
+  it("does not count a blank DATABASE_URL as configured", () => {
+    expect(resolveWindowStore({ VERCEL_ENV: "production", DATABASE_URL: "" }, runner).durable).toBe(false);
+  });
+
+  // Resolution must not build the client: `getDb()` reads DATABASE_URL and would break `next build`.
+  it("does not call the runner factory unless it selects Neon", () => {
+    let calls = 0;
+    const counted = () => {
+      calls += 1;
+      return runner();
+    };
+    resolveWindowStore({ VERCEL_ENV: "production", DATABASE_URL: undefined }, counted);
+    resolveWindowStore({ VERCEL_ENV: undefined, DATABASE_URL: undefined }, counted);
+    expect(calls).toBe(0);
+    resolveWindowStore({ DATABASE_URL: "postgres://x" }, counted);
+    expect(calls).toBe(1);
+  });
+
+  it("still refuses on a deployment with no database at all", async () => {
+    const { store, durable } = resolveWindowStore({ VERCEL_ENV: "production", DATABASE_URL: undefined });
+    expect(durable).toBe(false);
+    await expect(store.admit("k", 1, 1, 1)).rejects.toThrow();
   });
 });
