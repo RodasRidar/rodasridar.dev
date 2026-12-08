@@ -60,7 +60,10 @@ Derived from the Stitch design, which places structured components inside the co
 - Response schema defined with Zod and enforced via AI SDK structured outputs.
 - Block types for the MVP: `text`, `project_cards`, `skills_grid`, `experience_timeline`, `contact_card`.
 - A response that fails schema validation degrades to a `text` block rather than erroring the stream.
-- Acceptance: each block type renders from a fixture payload; an invalid payload degrades without breaking the stream.
+- **The three interaction levels, confirmed by the owner on 2026-12-08 (L32).** L1's *"3 niveles de interacción"* are the RESPONSE axis, not modality: level 1 a scripted card answered without the model, level 2 a structured answer from retrieval, level 3 a free RAG answer in streaming. They are shown to the visitor with a label per answer, because a recruiter is the reader and the progression is the thing being demonstrated. Input is the other axis (text and chips; voice was cut in L12).
+- **The level is PROVENANCE, not shape.** It is decided server-side and carried on the `done` event, and the client never infers it from the blocks. The same shape arrives from different paths: a `contact_card` can come from the router or from the model, and a `text` block can be a scripted greeting, the off-topic refusal, a degraded fallback, or a genuine free answer. Inferring it client-side is the defect class of R3-001 (L31) — re-deriving from a value what only its producer knows.
+- A degraded answer carries NO level. Naming a failure "off-script RAG" would be a lie, and calling it scripted would be another one.
+- Acceptance: each block type renders from a fixture payload; an invalid payload degrades without breaking the stream; each of the three levels is produced by a real pipeline path and labelled, and a degraded answer shows no level label.
 
 ### S6 — Suggested-scenario chips
 
@@ -183,7 +186,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
 | T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | done | Commits `d90a2e5`, `006de2f`, `017f11b`, `558b2de` (Neon store, migration 0002), plus `150b7bc` `a8fa13b` `f586e97` `87598be` (L23-L27). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2) found the limit was never tested; fixed and pinned (L24). S7 moved from Upstash to Neon on the owner's decision (L25), atomicity measured with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). Firewall rule `rule_chat_burst_2zARXa` published and live (L28). The UI halves of S7 (footer and dock counter, limit card) belong to T10 and T11. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency, firewall config)` |
 | T10 | S5, S6, S7, S14 | delegated: 1 writer (Sonnet), seam and re-measurement inline | done | Commits `fabc590` (routing, the high-risk unit, alone so review can take it), `5f1fa2e` (home screen, SSE client, counter endpoint) and `fbd2c62` (the review's advisories, L31). 719 tests across 24 files; build, lint, corpus:lint, tsc pass and `/` builds static. The writer's 10 mutations all went red (L30). Parent spot check re-measured the chip prompts live and overturned the premise the brief was written on: the committed Contact prompt is ACCEPTED by the floor, not refused (L30), so the fixtures, three module comments and two test comments were corrected and each prompt is now pinned to its literal. S6's chat-dock pills and S7's dock counter are MOUNTED here, unstyled-but-tokened; T11 restyles them (an earlier version of this row said they stayed on T11, which review finding R2-002 showed was false). `Risk: item 2 (guard order), item 3 (greeting no longer reaches the model)` |
-| T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
+| T11 | S5, S6, S14 | delegated: 1 writer (Sonnet), levels decided inline | in progress | Chat screen: thread, the four structured blocks, sticky dock, and S5's level labels. The level is emitted server-side on `done` (L32), never inferred from the blocks. |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
 | T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
 | T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
@@ -228,7 +231,7 @@ High-risk items to watch, per task: T4 and T16 touch stored data; T8, T9 and T15
 
 **Next step:** T1. No source code has been written yet; the repository is not initialized.
 
-**Still open, owned by the user:** the three specific models (S13); the three FAQ questions for voice cloning (S16); confirmation of the contact email (S14); confirmation of the two-axis reading of the interaction levels (L7).
+**Still open, owned by the user:** the three specific models (S13); the three FAQ questions for voice cloning (S16); confirmation of the contact email (S14). The two-axis reading of the interaction levels (L7) was CONFIRMED on 2026-12-08; see L32.
 
 **Still owed by the assistant:** an answer to the open question in L1 — other ways to demonstrate AI engineering skill to recruiters through this project.
 
@@ -1340,3 +1343,40 @@ Final checks: 719 tests across 24 files, `pnpm lint`, `pnpm build` (`/` static),
 `pnpm corpus:lint` all clean.
 
 **Next:** T11 (chat screen, S5/S6/S14), which restyles the dock pills and counter this task mounted.
+
+### L32 — The interaction levels confirmed as the response axis, and labelled (2026-12-08)
+
+L7 had recorded an unconfirmed reading and said "Validate before building T11". Asked and answered. The
+owner chose **the response axis, with the levels labelled in the UI**, over the modality reading of L5.
+
+What made the question decidable was not argument but what T10 had already built. The two-axis reading had
+stopped being a proposal and become a description of the running system: the Contact chip is answered by
+`route-input.ts` with a deterministic card and no model call (level 1), the structured blocks of S5 are
+level 2, and the free RAG answer T7 streams is level 3. Under the modality reading the MVP would ship two of
+three, because voice was cut in L12, and the headline feature of L1 would be incomplete. Under the response
+reading it ships all three, and two of them were already running before the question was asked.
+
+**The level is provenance, so it is emitted server-side on `done` and the client never infers it.** This is
+the decision a writer could not have made alone, and it is a direct application of R3-001 from the review in
+L31: a consumer cannot re-derive from a value what only its producer knows. The shapes genuinely collide:
+
+- a `contact_card` arrives either from the router (scripted, no model) or from the model (structured);
+- a `text` block is one of four different things — the scripted greeting, the deterministic off-topic
+  refusal, a degraded fallback, or a genuine free RAG answer.
+
+Inferring the level from `block.type` would therefore label the off-topic refusal "off-script RAG" and the
+router's contact card a structured model answer. Both are lies the UI would tell a recruiter about the
+engineering it exists to demonstrate.
+
+The mapping, one per pipeline path, with the `done` emissions in `handler.ts` that produce them:
+- `scripted` — the routed local answer (handler.ts:151) and the off-topic refusal (handler.ts:201). Neither
+  calls the model or retrieval.
+- `structured` — a model answer carrying any non-`text` block (handler.ts:260).
+- `free` — a model answer carrying only `text` blocks, grounded in retrieved chunks (handler.ts:260).
+- none — a degraded answer, whatever its blocks. The UI shows the degraded notice and no level label.
+
+Carried on `done` rather than `sources` because the level of a model answer is not known until its blocks
+are, and `sources` fires before generation. A badge on an answer nobody has written yet would have to be
+guessed and then corrected; the routed path emits both events at once anyway.
+
+**Next:** T11, briefed to one Sonnet writer on the owner's standing instruction for implementation work.
