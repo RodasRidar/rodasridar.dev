@@ -181,7 +181,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
-| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates on the route). 440 tests; build, lint, corpus:lint, tsc pass. BLOCKED on one owner decision: no durable window store is provisioned, so a deployed request answers 503 by design (see L23). Vercel Firewall rules for burst traffic still open. `Risk: item 2 (guards), item 5 (botid dependency)` |
+| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates on the route), `017f11b` (independent verification fixes). 470 tests; build, lint, corpus:lint, tsc pass. Independent verifier (item 2): no unmet spec item, three real holes (see L24). BLOCKED on one owner decision: no durable window store is provisioned, so a deployed request answers 503 by design (see L23). Vercel Firewall rules for burst traffic still open. `Risk: item 2 (guards), item 5 (botid dependency)` |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
@@ -970,3 +970,68 @@ of these failures are silent.
 
 **Still open in T9:** the durable store (blocked on the owner), and Vercel Firewall rules for burst traffic,
 which need dashboard or API access and change account-level configuration.
+
+### L24 — 2026-12-07 — T9's independent verification: the limit was not being tested at all
+
+Risk line named item 2, so the Verification trigger fired. An independent verifier (Sonnet, read-only, in a
+`mktemp -d` clone at `006de2f`) ran its own probes and a 33-mutant sweep across the four new test files.
+**No blockers, no unmet spec item.** S7 met for the server-side half; S15 met for the handler's treatment of
+the verdict, with `checkBotId()` itself unverifiable off Vercel. 27 of 33 mutants killed. The six survivors
+were the findings below, and one of them matters far more than the rest.
+
+**THE SUITE STAYED GREEN WITH THE LIMIT SWITCHED OFF.** Reproduced here before accepting it: replacing the
+handler's `rateLimit.check(key)` with `rateLimit.peek(key)` — `peek` never records, so nothing is ever
+limited — left all **440 tests passing**. Cause was mine: every handler test stubbed the limiter as
+`{ check, peek: check }`, one function wired to both names, which erased the only distinction that matters.
+I had written tests proving the handler *calls something*, not that the limit *limits*.
+
+This is the T8 defect repeating one task later. There, deleting the `guardAnswer` call left the suite green;
+here, disabling the limit did. Both times the stub was shaped so the test could not tell the real behaviour
+from its absence. **The rule, now explicit: a guard's acceptance test runs the real implementation, not a
+stub of it.** The fix is a block that injects `createRateLimiter` over `createMemoryStore` and sends eleven
+requests — S7's acceptance criterion read literally — and five tests now go red under that same mutation.
+
+**A store that never answers is a worse outage than one that fails.** `check` had no timeout, so a store
+promise that never resolved made the route hang: the visitor waits, the function instance is held to the
+platform's own 300s ceiling, and provisioned memory is billed for a request that was never going to be
+answered. A rejection was already handled in milliseconds. Three seconds now, failing the same direction a
+rejection does. A timed-out call is `unavailable` rather than "not counted", because the backend may already
+have written and the only safe reading of "I do not know" on a paid endpoint is to refuse.
+
+**A bucket key that depends on spelling is not a bucket.** The verifier measured three distinct keys for one
+address (`2001:db8::1`, `2001:0db8::1`, `2001:db8:0:0:0:0:0:1`), each worth a fresh ten messages. IPv6 is now
+expanded to one canonical eight-group form, and an IPv4-mapped address (`::ffff:1.2.3.4`) resolves to the
+IPv4 it represents, because it IS that client. The deprecated IPv4-*compatible* form (`::1.2.3.4`) is
+deliberately left as its own address: no real client is addressed that way, and folding it would be a guess.
+
+**And the one the verifier raised that was bigger than it looked: IPv6 rotation.** A residential subscriber
+is delegated a /64 or wider, so they can source from 2^64 addresses that are all legitimately theirs.
+Per-address keying hands each one its own window. That is not an edge case, it is how IPv6 is assigned, and
+it is why production limiters key IPv6 on the prefix. So the window is keyed on the /64. **The cost, stated
+rather than hidden:** everyone behind one /64 shares one window of ten messages. A /64 is normally one
+household, so that is the intended reading — but on a network that puts unrelated visitors in one /64, the
+first ten spend it for the rest. For a portfolio that trade is right, and T14's instrumentation is what would
+reveal if real visitors are being refused.
+
+**Also pinned, each having survived mutation before:** the counter on the off-topic `sources` event (a
+refused question still spends a message, so that number has to be right on the path with no answer); the
+45-character ceiling, checked on the input because the canonical form is longer than the text it came from;
+bracketed IPv6 sharing a bucket with its unbracketed spelling; and presence rather than truthiness on
+`VERCEL_ENV`, so an empty string resolves to the failing store. A structural trip wire covers dropping
+`ipBucket` from the route, which compiles and keeps every literal-IPv4 test passing.
+
+**Accepted and not fixed, with reasons.** Malformed `WindowStore` return values (`used: 0` from an empty
+timestamp list, `resetAt: null` from NaN) are outside the contract and belong to the adapter's own tests. A
+consumed slot is not refunded when the pipeline fails, which is consistent with the documented paid-call
+model. A `checkBot` that throws propagates, and the route catches it and fails closed. A `{}` verdict reads
+as human, but `BotVerdict` requires `isBot: boolean`, so reaching that needs a deliberate cast.
+
+**One environmental finding worth carrying to T15.** In the verifier's fresh clone, `npx tsc --noEmit`
+reported `app/layout.tsx(20,50): Cannot find name 'LayoutProps'`. It is clean here because `.next/types` is
+generated by a previous build. Nothing to do with this change, but a CI job that typechecks before building
+would fail on a cold checkout: T15 must order `next build` (or `next typegen`) before `tsc`.
+
+**Native review deliberately deferred.** `review assess --escalate-item 2` returns `review_due: true /
+high_risk`, so a four-lens review is owed. It is not run yet, on purpose: T9's guard is still incomplete
+without the durable store, and reviewing two thirds of a security boundary invites a second review of the
+same code. The review runs once the store adapter lands and the slice is whole.
