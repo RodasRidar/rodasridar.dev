@@ -1,33 +1,87 @@
 /**
- * POST /api/chat (T7, S1, S4).
+ * POST /api/chat (T7, S1, S4, and T9's admission for S7 and S15).
  *
  * A wiring file on purpose: the pipeline lives in `lib/chat/handler.ts`, which is injectable and tested
- * offline. Everything here is the part that cannot be unit tested — the real database, the real provider
- * and the environment they read.
+ * offline. Everything here is the part that cannot be unit tested — the real database, the real provider,
+ * the real bot check, and the environment they read.
  *
  * S1: the default Node.js runtime on Fluid Compute. There is deliberately no `export const runtime = "edge"`;
  * SSE streams from the Node runtime with no configuration, and the Edge runtime is deprecated.
  *
- * NOT READY FOR A PUBLIC DEPLOYMENT YET. This route has no authentication, no rate limit and no bot check,
- * and every valid request runs a PAID embedding call on the owner's key before any generation happens, so an
- * anonymous client can spend credits by repeating requests. The chat models on the allowlist are `:free`
- * variants, so the direct cost is the embedding plus provider quota. T9 adds the per-IP limit and BotID;
- * until it lands, do not expose this endpoint. Raised by the risk lens of review-53d0d366ac3e6337.
+ * STILL NOT READY FOR A PUBLIC DEPLOYMENT. T9 wired the bot check, the per-IP key and the rate limit, but no
+ * durable window store is configured yet, so `resolveWindowStore` hands the limiter a store that fails and
+ * every deployed request answers 503 (see ratelimit-store.ts for why that is the correct answer rather than
+ * falling back to memory). The endpoint is therefore safe to deploy and useless to deploy, in that order.
+ * S15's firewall half — burst traffic — is also still open, and `OPENROUTER_API_KEY` is absent from the
+ * project environment.
  *
  * There is also no `export const dynamic`: this project runs with `cacheComponents`, which rejects that
  * segment config outright ("Route segment config \"dynamic\" is not compatible with
  * `nextConfig.cacheComponents`"). A POST handler is never prerendered, so nothing is lost.
  */
+import { checkBotId } from "botid/server";
 import { getDb } from "../../../lib/db/client.ts";
 import { retrieve } from "../../../lib/db/retrieve.ts";
-import { createChatHandler } from "../../../lib/chat/handler.ts";
+import { clientIp } from "../../../lib/chat/client-ip.ts";
+import { createChatHandler, type BotVerdict } from "../../../lib/chat/handler.ts";
 import { createChatProvider } from "../../../lib/chat/provider.ts";
+import { createRateLimiter } from "../../../lib/chat/ratelimit.ts";
+import { resolveWindowStore } from "../../../lib/chat/ratelimit-store.ts";
+
+/** Set on every Vercel deployment, production and preview alike. Absent locally. */
+const onVercel = process.env.VERCEL_ENV !== undefined;
+
+const { store, durable, reason } = resolveWindowStore({ VERCEL_ENV: process.env.VERCEL_ENV });
+if (!durable) console.warn(`[chat] rate limit is not durable: ${reason}`);
+
+const rateLimit = createRateLimiter({ store });
+
+/**
+ * `checkBotId()` needs Vercel's request context and an OIDC token; outside Vercel it throws
+ * ("VERCEL_OIDC_TOKEN is not set"), and under `next dev` it reports human. So the environment decides which
+ * way a FAILURE falls, and the two directions are not symmetric:
+ *
+ *   on Vercel   a failing bot check is an open door on a paid endpoint -> treat the caller as a bot
+ *   locally     a failing bot check is just the absence of the platform -> let the request through
+ *
+ * Failing open on Vercel would make an outage in the check indistinguishable from no protection at all.
+ */
+async function checkBot(): Promise<BotVerdict> {
+  if (!onVercel) return { isBot: false };
+  try {
+    return await checkBotId();
+  } catch (error) {
+    console.error("[chat] bot check failed; failing closed:", error);
+    return { isBot: true };
+  }
+}
+
+/**
+ * The rate-limit bucket for a request.
+ *
+ * On Vercel, `x-forwarded-for` is written by the platform and external values are not forwarded, so the
+ * leftmost entry is the real client. An address that cannot be read there means that contract broke, and the
+ * request is refused rather than pooled under a placeholder — one shared bucket would let a single client
+ * spend every unidentified visitor's quota.
+ *
+ * Locally there is no such contract: `next dev` forwards whatever the caller sends, so a header could be
+ * chosen by the client. A fixed key makes every local request share one window, which is the point: it keeps
+ * the limit testable by hand without pretending the value means anything.
+ */
+function rateLimitKey(request: Request): string | null {
+  const ip = clientIp(request);
+  if (onVercel) return ip ?? null;
+  return ip ?? "local-development";
+}
 
 const handler = createChatHandler({
   retrieveChunks: (query) => retrieve(getDb(), query),
   // Built per request so a missing key fails this request rather than the build, and so a rotated key is
   // picked up without a redeploy.
   languageModel: (modelId) => createChatProvider().chatModel(modelId),
+  checkBot,
+  rateLimitKey,
+  rateLimit,
 });
 
 export const POST = handler;

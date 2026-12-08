@@ -19,6 +19,12 @@ const chunk = (id: string, text: string): Retrieved => ({
   similarity: 0.5,
 });
 
+/** A verdict shaped like the limiter's, so the seam tests need no store and no clock. */
+const rateVerdict = (allowed: boolean) =>
+  allowed
+    ? ({ allowed: true, reason: "ok", limit: 10, used: 1, remaining: 9, resetAt: 1 } as const)
+    : ({ allowed: false, reason: "limit", limit: 10, used: 10, remaining: 0, resetAt: 1, retryAfterSeconds: 3600 } as const);
+
 const answerJson = JSON.stringify({ blocks: [{ type: "text", text: "He builds retrieval systems." }] });
 
 /** A mock model that streams `deltas`, with an optional delay so ordering can be observed. */
@@ -39,6 +45,12 @@ const mockModel = (deltas: string[], chunkDelayInMs = 0) =>
 const deps = (overrides: Partial<ChatHandlerDeps> = {}): ChatHandlerDeps => ({
   retrieveChunks: async () => [chunk("4castly#_intro", "4castly forecasts time series.")],
   languageModel: () => mockModel(answerJson.match(/.{1,16}/g)!),
+  // Permissive admission defaults so the pipeline tests below exercise the normal path. They are defaults of
+  // the FIXTURE, never of the handler: `ChatHandlerDeps` requires all three, so a route that forgets to wire
+  // one does not compile.
+  checkBot: async () => ({ isBot: false }),
+  rateLimitKey: () => "1.2.3.4",
+  rateLimit: { check: async () => rateVerdict(true), peek: async () => rateVerdict(true) },
   ...overrides,
 });
 
@@ -486,5 +498,105 @@ describe("the partial scan withholds, the final guard decides (verifier blocker)
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+// T9 / S7 / S15 at the seam. The policy is tested in chat-ratelimit, the IP resolution in chat-client-ip;
+// these assert the route APPLIES them in the one order that matters for a paid endpoint.
+describe("bot check and rate limit at the seam (T9, S7, S15)", () => {
+  const allowAll: Partial<ChatHandlerDeps> = {
+    checkBot: async () => ({ isBot: false }),
+    rateLimitKey: () => "1.2.3.4",
+  };
+
+  // S15: "an automated client without a valid BotID signal is rejected before any model call is made."
+  it("rejects a bot with 403 before retrieval, the rate limit or the model", async () => {
+    const retrieveChunks = vi.fn(async () => []);
+    const languageModel = vi.fn(() => mockModel([answerJson]));
+    const check = vi.fn(async () => rateVerdict(true));
+    const response = await createChatHandler(
+      deps({ ...allowAll, checkBot: async () => ({ isBot: true }), retrieveChunks, languageModel, rateLimit: { check, peek: check } }),
+    )(post({ message: "hi" }));
+    expect(response.status).toBe(403);
+    // The paid embedding lives inside retrieveChunks. A bot must not reach it, and must not consume a slot.
+    expect(retrieveChunks).not.toHaveBeenCalled();
+    expect(languageModel).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("lets a verified bot through when the deps say so, without consuming anything extra", async () => {
+    const response = await createChatHandler(
+      deps({ ...allowAll, checkBot: async () => ({ isBot: true, isVerifiedBot: true }) }),
+    )(post({ message: "hi" }));
+    expect(response.status).toBe(200);
+  });
+
+  // S7 acceptance: "request 11 from the same IP returns 429".
+  it("answers 429 with Retry-After and the limit card payload when the window is spent", async () => {
+    const check = vi.fn(async () => rateVerdict(false));
+    const retrieveChunks = vi.fn(async () => []);
+    const response = await createChatHandler(deps({ ...allowAll, retrieveChunks, rateLimit: { check, peek: check } }))(
+      post({ message: "hi" }),
+    );
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("3600");
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ error: "rate_limited", limit: 10, used: 10, remaining: 0 });
+    // The booking URL is app config (S10, T13), exactly as contact_card carries no address.
+    expect(JSON.stringify(body)).not.toMatch(/cal\.com|calendly|http/);
+    expect(retrieveChunks).not.toHaveBeenCalled();
+  });
+
+  it("answers 503, not 429, when the limiter cannot reach its store", async () => {
+    const check = vi.fn(async () => ({ allowed: false, reason: "unavailable", limit: 10 }) as const);
+    const response = await createChatHandler(deps({ ...allowAll, rateLimit: { check, peek: check } }))(post({ message: "hi" }));
+    expect(response.status).toBe(503);
+    // A store outage is not the visitor using up their messages, and must not be reported as if it were.
+    expect(JSON.stringify(await response.json())).not.toMatch(/rate_limited/);
+  });
+
+  // An unresolvable IP must never become a shared bucket: one visitor would spend the quota for all of them.
+  it("refuses a request it cannot key, without paying for anything", async () => {
+    const retrieveChunks = vi.fn(async () => []);
+    const check = vi.fn(async () => rateVerdict(true));
+    const response = await createChatHandler(
+      deps({ ...allowAll, rateLimitKey: () => null, retrieveChunks, rateLimit: { check, peek: check } }),
+    )(post({ message: "hi" }));
+    expect(response.status).toBe(400);
+    expect(check).not.toHaveBeenCalled();
+    expect(retrieveChunks).not.toHaveBeenCalled();
+  });
+
+  it("keys the limit on the resolved address and reports the counter to the client", async () => {
+    const seen: string[] = [];
+    const check = vi.fn(async (ip: string) => {
+      seen.push(ip);
+      return rateVerdict(true);
+    });
+    const events = await readEvents(
+      await createChatHandler(deps({ ...allowAll, rateLimitKey: () => "203.0.113.7", rateLimit: { check, peek: check } }))(
+        post({ message: "hi" }),
+      ),
+    );
+    expect(seen).toEqual(["203.0.113.7"]);
+    // S7: "10 / 10 messages used for this IP" is rendered from this, on the first event the client receives.
+    expect(events[0]!.event).toBe(CHAT_EVENTS.sources);
+    expect(events[0]!.data).toMatchObject({ limit: 10, used: 1, remaining: 9 });
+  });
+
+  it("checks the limit before retrieval, so a spent visitor costs no embedding call", async () => {
+    const order: string[] = [];
+    const check = vi.fn(async () => {
+      order.push("limit");
+      return rateVerdict(true);
+    });
+    const retrieveChunks = vi.fn(async () => {
+      order.push("retrieve");
+      return [];
+    });
+    await readEvents(
+      await createChatHandler(deps({ ...allowAll, retrieveChunks, rateLimit: { check, peek: check } }))(post({ message: "hi" })),
+    );
+    expect(order).toEqual(["limit", "retrieve"]);
   });
 });
