@@ -22,6 +22,7 @@
     "@ai-sdk/openai-compatible": "^3.0.99",
     "@neondatabase/serverless": "^1.2.2",
     "ai": "^7.0.188",
+    "botid": "^1.5.14",
     "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

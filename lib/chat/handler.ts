@@ -26,6 +26,17 @@
  *
  * A blocked answer is a FOURTH outcome, and it is deliberately not reported as any of the three above: it is
  * neither a formatting problem, nor a broken pipeline, nor a visitor who left.
+ *
+ * T9 / S7 / S15 admission, in this order, each gate cheaper than the one it protects:
+ *
+ *   JSON + schema   free, so a malformed body consumes neither a bot check nor a rate-limit slot
+ *   bot check       S15: "traffic that never should have reached it". A bot must not spend a visitor's quota
+ *   client address  an unkeyable request is refused, never pooled (see client-ip.ts for why)
+ *   rate limit      S7, the cost ceiling, checked BEFORE retrieval, which is the first paid call
+ *
+ * The malformed-body gap is deliberate and belongs to the firewall half of S15: a client can hammer invalid
+ * bodies for free here, because making validation consume a slot would let one bad request lock out a real
+ * visitor behind the same NAT. Burst traffic is Vercel Firewall's problem, not this handler's.
  */
 import { Output, streamText, type LanguageModel } from "ai";
 import { guardAnswer, scanPartial } from "./guard.ts";
@@ -35,12 +46,32 @@ import { parseChatRequest } from "./request.ts";
 import { answerSchema } from "./response.ts";
 import { resolveAnswer } from "./stream.ts";
 import { CHAT_EVENTS, encodeSseEvent, SSE_HEADERS } from "./sse.ts";
+import type { RateLimiter } from "./ratelimit.ts";
 import { attributionIds, type Retrieved } from "../db/retrieve.ts";
+
+/** What the handler needs from a bot check; the shape `checkBotId()` already returns. */
+export type BotVerdict = {
+  isBot: boolean;
+  isVerifiedBot?: boolean;
+  verifiedBotName?: string;
+};
 
 export type ChatHandlerDeps = {
   retrieveChunks: (query: string) => Promise<Retrieved[]>;
   /** Takes the already-validated model id and returns the model. S13: the id is the only thing that varies. */
   languageModel: (modelId: string) => LanguageModel;
+  /**
+   * S15. Required, never optional: an optional guard that nobody wires is a guard that is off, and nothing
+   * would fail to say so. The route decides what a bot IS; this handler only decides what to do about one.
+   */
+  checkBot: () => Promise<BotVerdict>;
+  /**
+   * The rate-limit bucket for this request, or `null` when the visitor cannot be identified. The route owns
+   * the environment half of that answer (see `app/api/chat/route.ts`); `clientIp` owns the parsing half.
+   */
+  rateLimitKey: (request: Request) => string | null;
+  /** S7. `check` consumes a slot; `peek` exists for the counter endpoints T10 and T11 will add. */
+  rateLimit: RateLimiter;
 };
 
 /** Copy for a failed pipeline. The cause is logged server-side and never sent to the visitor. */
@@ -48,6 +79,25 @@ export const PIPELINE_ERROR_TEXT = "Something went wrong answering that. Please 
 
 function badRequest(error: string): Response {
   return Response.json({ error }, { status: 400 });
+}
+
+/**
+ * The limit card's facts, not its copy (S7). The wording is i18n (T12) and the booking URL is app config
+ * (S10, T13), exactly as `contact_card` carries no address: a payload that embedded either would make this
+ * handler the second place the site's contact details live.
+ */
+function rateLimited(verdict: Extract<Awaited<ReturnType<RateLimiter["check"]>>, { reason: "limit" }>): Response {
+  return Response.json(
+    {
+      error: "rate_limited",
+      limit: verdict.limit,
+      used: verdict.used,
+      remaining: verdict.remaining,
+      resetAt: verdict.resetAt,
+      retryAfterSeconds: verdict.retryAfterSeconds,
+    },
+    { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+  );
 }
 
 export function createChatHandler(deps: ChatHandlerDeps) {
@@ -63,6 +113,37 @@ export function createChatHandler(deps: ChatHandlerDeps) {
     const parsed = parseChatRequest(body);
     if (!parsed.ok) return badRequest(parsed.error);
     const { message, modelId, locale } = parsed.value;
+
+    // A verified bot is let through: its signal IS valid, which is what S15 asks for, and a recruiter's agent
+    // reading this site is the audience, not the threat. The spend stays bounded because it is keyed and rate
+    // limited like any other visitor. Narrowing this to an allowlist of names is the owner's call, recorded as
+    // such rather than decided here.
+    const bot = await deps.checkBot();
+    if (bot.isBot && !bot.isVerifiedBot) {
+      console.warn("[chat] rejected by the bot check");
+      return Response.json({ error: "Access denied" }, { status: 403 });
+    }
+
+    const key = deps.rateLimitKey(request);
+    if (key === null) {
+      // Not pooled under a placeholder: one shared bucket would let a single client spend the quota of every
+      // visitor whose address could not be read (client-ip.ts carries the measurement behind that).
+      console.warn("[chat] refused: no usable client address");
+      return badRequest("client address could not be determined");
+    }
+
+    const limit = await deps.rateLimit.check(key);
+    if (!limit.allowed) {
+      // Told apart on purpose. A spent window is the visitor using their ten messages; an unreachable store is
+      // the site being broken. Reporting the second as the first would show a limit card to someone who never
+      // sent a message, and would hide an outage from whoever is watching the error rate.
+      if (limit.reason === "limit") return rateLimited(limit);
+      console.error("[chat] rate limit store unavailable; failing closed");
+      return Response.json({ error: "service_unavailable" }, { status: 503 });
+    }
+
+    /** S7's counter, carried on `sources` so it arrives with the first event the client receives. */
+    const counter = { limit: limit.limit, used: limit.used, remaining: limit.remaining };
 
     const encoder = new TextEncoder();
     // Aborted when the reader goes away, and combined with the request's own signal so that generation stops
@@ -94,12 +175,12 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           const relevance = assessRelevance(results);
           if (!relevance.relevant) {
             console.info(`[chat] off topic, top-1 distance ${relevance.topDistance ?? "none"}`);
-            send(CHAT_EVENTS.sources, { ids: [], model: modelId });
+            send(CHAT_EVENTS.sources, { ids: [], model: modelId, ...counter });
             // Skips generation, not the embedding: retrieval already paid for that one. T9 guards the spend.
             send(CHAT_EVENTS.done, { blocks: offTopicAnswer(locale).blocks, degraded: false });
             return;
           }
-          send(CHAT_EVENTS.sources, { ids: attributionIds(results), model: modelId });
+          send(CHAT_EVENTS.sources, { ids: attributionIds(results), model: modelId, ...counter });
 
           // Every retrieved chunk goes into the context, not only the top one: the floor is a go/no-go
           // decision about the question, never a filter on the evidence.
