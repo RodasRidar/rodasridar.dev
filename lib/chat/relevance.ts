@@ -9,7 +9,14 @@
  * Spanish question is 0.8878, which is CLOSER than the second-best match of a legitimate on-topic question
  * (0.8936 EN, 0.8672 ES). A per-chunk floor tight enough to reject the off-topic question also discards
  * legitimate secondary context; one loose enough to keep that context lets the off-topic question through.
- * The top-1 distance does separate the classes: 0.53-0.63 on topic against 0.89-0.94 off topic.
+ * That reasoning is unaffected by anything below and is why the decision is made on the first result.
+ *
+ * What the top-1 distance does and does NOT separate
+ * It separates questions the corpus can answer (0.46-0.67, both languages) from an off-topic one (0.83-0.94).
+ * It does NOT separate every input a visitor can send: re-measured on 2026-12-07, the S6 Contact chip sits
+ * at 0.8389, FARTHER than an off-topic question at 0.8262, so the two classes cross and no single value
+ * divides them. L18's "0.53-0.63 against 0.89-0.94" described two topics, not the full input set; the
+ * constant's own doc comment below carries the re-measurement and the conclusion drawn from it.
  *
  * What this does NOT do: filter chunks. The caller keeps every retrieved chunk as context once the top-1
  * passes; only the go/no-go decision is made on the first result.

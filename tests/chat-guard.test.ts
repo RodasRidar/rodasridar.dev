@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ANSWER_BLOCK_TYPES, parseAnswer, textBlock } from "../lib/chat/response.ts";
 import type { AnswerBlock, ParsedAnswer } from "../lib/chat/response.ts";
 import { GUARDED_BLOCK_TYPES, REFUSAL_TEXT, guardAnswer, scanPartial } from "../lib/chat/guard.ts";
+import { compile } from "../lib/corpus/denylist-rules.ts";
 
 const answerOf = (...blocks: AnswerBlock[]): ParsedAnswer => ({ blocks, degraded: false });
 
@@ -196,4 +197,54 @@ describe("the streaming scan and the final guard agree", () => {
     expect(guardAnswer({ blocks: [textBlock("He worked at Bank of\nMontreal."), ], degraded: false }).blocked).toBe(true);
     expect(scanPartial({ blocks: [{ type: "text", text: "pretensión\nsalarial" }] }).length).toBeGreaterThan(0);
   });
+});
+
+// Review review-e57b757e9a9e36ca, R3-stateful-regex-flags. Verified before fixing: a pattern carrying the
+// `g` flag makes RegExp.test advance lastIndex, and this guard compiles its rules ONCE at module load and
+// reuses them for every partial of every request. Measured on `new RegExp("salary", "giu")`:
+//   call 0 -> true   call 1 -> false   call 2 -> true   call 3 -> false
+// One character in a JSON file would silently disable the guard on every other call. The linter never saw
+// it because it ran each rule once per file.
+describe("a stateful pattern cannot be compiled", () => {
+  for (const flags of ["g", "y", "giu", "uy"]) {
+    it(`rejects flags ${JSON.stringify(flags)} instead of compiling an order-dependent rule`, () => {
+      expect(() => compile({ patterns: [{ name: "x", pattern: "salary", flags }] }, "committed", "t.json")).toThrow(
+        /stateful/i,
+      );
+    });
+  }
+
+  it("still accepts the flags the committed list actually uses", () => {
+    expect(compile({ patterns: [{ name: "x", pattern: "salary", flags: "iu" }] }, "committed", "t.json")).toHaveLength(1);
+    expect(compile({ patterns: [{ name: "y", pattern: "salary" }] }, "committed", "t.json")).toHaveLength(1);
+  });
+
+  // The guarantee the rejection buys: repeated scans of the same text never disagree.
+  it("gives the same verdict for the same text on every call", () => {
+    for (let i = 0; i < 5; i++) {
+      expect(scanPartial({ blocks: [{ type: "text", text: "his salary" }] }).length, `call ${i}`).toBeGreaterThan(0);
+    }
+  });
+});
+
+// Review review-e57b757e9a9e36ca, R1-001. Measured before fixing: a zero-width space inside the word and a
+// full-width homoglyph both passed the matcher, and both are caught once the text is NFKC-normalised and
+// stripped of zero-width characters. Letter separation and spelled-out amounts still pass; that is the
+// recorded residual, and the prompt rules of layer 2 are the only defence against it.
+describe("obfuscated output", () => {
+  it.each([
+    ["zero-width space inside the word", "his sala​ry was high"],
+    ["full-width homoglyphs", "his ｓａｌａｒｙ was high"],
+  ])("catches %s", (_label, text) => {
+    expect(guardAnswer({ blocks: [textBlock(text)], degraded: false }).blocked).toBe(true);
+  });
+
+  // RESIDUAL, pinned so it is known rather than discovered. Stripping separators between single letters
+  // would also match ordinary prose, and spelled-out amounts are a different problem entirely.
+  it.each([["letter separation", "s a l a r y"], ["a spelled-out amount", "ninety thousand dollars"]])(
+    "does NOT catch %s, which layer 2 has to cover",
+    (_label, text) => {
+      expect(guardAnswer({ blocks: [textBlock(text)], degraded: false }).blocked).toBe(false);
+    },
+  );
 });
