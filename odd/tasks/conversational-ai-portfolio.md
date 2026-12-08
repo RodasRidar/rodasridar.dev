@@ -180,7 +180,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T5 | S3, S9 | inline | done | Commit `22ea649`: `lib/db/retrieve.ts` with pure SQL/mapping/attribution and `rowsOf` normalising the two client result shapes; 16 pure + 4 live tests RED then GREEN (167 total). S3 and S9 acceptance met live, including a cross-language pair sharing no proper noun. Measured on/off-topic distances recorded in L18 as evidence for T8's relevance floor. Build, lint, corpus:lint pass; assess `under_budget`. `Risk: none` |
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
-| T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. `Risk: item 2 (guards)` |
+| T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
 | T9 | S7, S15 | inline | pending | IP rate limit, counter, limit card, BotID, firewall rules |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
@@ -851,3 +851,46 @@ For questions the corpus can actually answer, both languages land at 0.67 or clo
 **What a unit test can and cannot prove here, stated plainly.** The prompt tests prove the rules are *carried* and that visitor text lands only in the user prompt, so an injected instruction can never be read as a rule. They cannot prove a model *obeys* them — that is T15's eval suite, and layer 3 is what covers a model that does not. S8's acceptance is met as a table of adversarial payloads (direct, indirect, role-play, injection and data-extraction phrasings, EN and ES) driven through the deterministic layer, which is the only layer a unit test can hold to account.
 
 **Checks:** 345 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass; `tsc --noEmit` clean. `review assess` over `e0b36c6..261562f` returned `review_due: true`, reason `high_risk`, after escalation with `--escalate-item 2` (guards: a denylist over generated output and a gate deciding whether a question is answered at all). `Risk: item 2 (guards)`.
+
+### L22 — 2026-12-07 — The four-lens review of T8, and a flag that would have disabled the guard every other call
+
+`review assess` over `e0b36c6..261562f` returned `review_due: true`, reason `high_risk`, after escalation with `--escalate-item 2`. The user granted consent; four lenses (`risk`, `resilience`, `readability`, `reliability`) captured concurrently against the frozen immutable trees, lineage `review-e57b757e9a9e36ca`. Result: **approved**, `authority: burned`, **11 advisory findings, none blocking**. Six reproduced and were fixed in `e78decc`; five are recorded below as decisions or stated residuals rather than silently closed.
+
+**The finding that justified the review on its own — `R3-stateful-regex-flags`.** Pattern flags were read from the denylist JSON without validation, and `g` or `y` makes `RegExp.test` advance `lastIndex`. Measured before fixing:
+
+```
+new RegExp("salary", "giu")
+  call 0 -> true    call 1 -> false    call 2 -> true    call 3 -> false
+```
+
+The corpus linter never exposed this: it compiles a fresh list per run and applies each rule once per file. The chat guard compiles **once at module load** and reuses those rules for every partial of every request. So a single character added to a committed JSON file would have made the output guard miss every other call, order-dependently, with nothing anywhere reporting the change — the same class of invisible failure as the HNSW index that exists but is never chosen (L12) and the `response_format` that is silently dropped (T4b). Compilation now **rejects** `g` and `y` rather than stripping them, because a guard that quietly rewrites its own policy is worse than one that stops. Only a hardening point, not an observed defect: no committed pattern carries those flags today. That is exactly why it was worth closing — it was free now and would have been a four-hour bug later.
+
+**`R1-001`, obfuscated output, measured before fixing:**
+
+```
+"sala<U+200B>ry"           passed    -> now caught
+"ｓａｌａｒｙ" (full-width)     passed    -> now caught
+"s a l a r y"              passed    -> still passes
+"ninety thousand dollars"  passed    -> still passes
+```
+
+Text is now NFKC-normalised and stripped of zero-width characters before matching, in the single matcher both layers share. The remaining two are pinned by named tests as the stated residual: stripping separators between single letters would also match ordinary prose, and a spelled-out amount is a different problem. Layer 2's prompt rules are the only defence against a visitor who asks the model to obfuscate on purpose, and that is now written where someone will read it.
+
+**Three findings were my own text lying about my own code**, which is the kind of thing an outside view is for:
+
+- `R2-001` / `R4-partial-suppression` — a test comment claimed the handler aborts the upstream call on a block. It does not, and **must not**: the decision belongs to the finished answer, so a blocked answer costs a full generation. That is the price of not deciding on a prefix, and the comment now states it instead of claiming a saving that does not exist.
+- `R2-002` — the module header still claimed the top-1 distance separates the classes, which the re-measurement three paragraphs below it disproves. L21 said the comment was corrected; the **constant's** comment was, the **module's** was not. Now both are.
+- `R2-003` — `expect(0.8389).toBeGreaterThan(0.8262)` compared two literals. It could never fail and said nothing about the code: the same defect class as T7's `resolveModelId` tests, found in my own work again. Replaced with a sweep over every candidate floor from 0.6 to 1.0, which proves the real claim — **no threshold admits the Contact chip while still refusing the off-topic question.**
+- `R2-004` / `R3-offtopic-copy-test-skips-terms` — the test asserting the off-topic copy trips no rule rebuilt the matcher it was meant to check: it re-read the JSON and compiled its own regexes, ignoring `terms`, ignoring `compile`'s default `u` flag and skipping normalisation. It could pass while the real guard disagreed, which is precisely the drift `denylist-rules.ts` was extracted to prevent. It now asks `guardAnswer` and `scanPartial` directly. (The writer could not have done this: `guard.ts` did not exist when it wrote the test.)
+
+**Recorded, not fixed, with the reason in each case:**
+
+| Finding | Why it stands |
+| --- | --- |
+| `R3`/`R4-contact-chip-refused` | Correctly diagnosed, and already L21's hard precondition for T10. No threshold fixes it; the chip must be routed before retrieval. Until T10 lands, a visitor asking how to get in touch gets the off-topic refusal — stated plainly rather than softened |
+| `R3-k-figure-false-positive` | Open decision 5, the owner's. A narrower runtime list would be a second, weaker policy nobody chose |
+| `R4` log-level asymmetry (`console.info` for suppression against `console.warn` for blocked) | Deliberate: a suppressed stream is not an error. T14 will count it by instrument, not by log level |
+| `R1-001` letter separation and spelled-out amounts | Stated residual above, pinned by tests |
+| `R4` full-generation cost of a blocked answer | Inherent to the fix, not an oversight. Aborting early is deciding on a prefix |
+
+**Checks after the fixes:** 357 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass; `tsc --noEmit` clean.
