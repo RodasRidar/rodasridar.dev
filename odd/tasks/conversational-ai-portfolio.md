@@ -181,7 +181,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
-| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates), `017f11b` (verification fixes), `558b2de` (Neon window store, migration 0002). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2): no unmet spec item, three real holes (L24). S7 unblocked on the owner's decision (L25): the window runs on Neon, atomicity proven with 25 concurrent requests. REMAINING: Vercel Firewall rules for burst traffic (S15), and the four-lens review of the finished guard. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency)` |
+| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates), `017f11b` (verification fixes), `558b2de` (Neon window store, migration 0002). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2): no unmet spec item, three real holes (L24). S7 unblocked on the owner's decision (L25): the window runs on Neon, atomicity proven with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). REMAINING: Vercel Firewall rules for burst traffic (S15). `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency)` |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
@@ -1111,3 +1111,27 @@ is not durable. It fails loudly in the safe direction, so it gets no trip wire.
 **Still open in T9:** Vercel Firewall rules for burst traffic (S15), which need dashboard or API access and
 change account-level configuration, and the four-lens review, which is now worth running because the guard
 is finally whole.
+
+### L27 — 2026-12-07 — The four-lens review of the finished guard: approved, no findings
+
+Run on the complete guard rather than on a part of it, which is why it waited for the Neon store. Lineage
+`review-80f402c5f0607df0`, candidate frozen at base tree `25e2aa2` / candidate `e268c74`, 17 files and 2218
+lines. Consent granted by Richard on the relayed `consent/v3` envelope.
+
+Lenses, each chosen for something concrete rather than by habit: **risk** (a guard on a public endpoint that
+spends money, plus a new table and a header trust boundary), **resilience** (behaviour under failure: store
+outage, timeout, fail-closed 503 against a spent-window 429, concurrent writers), **readability** (the
+response payloads and the `sources` event changed, and clients read both), **reliability** (two tasks in a
+row where the tests did not pin what they claimed).
+
+**Result: approved, zero findings across all four lenses.** No correction was opened, so the frozen
+correction budget went unused. Acknowledged with the exact returned invocation; `authority: burned`.
+
+Worth stating plainly rather than celebrating: zero findings here is not proof the code is right. The two
+real defects in T9 were found by the independent verifier (the limit that was never tested, L24) and by my
+own test of the adapter (`Number(null)` reading as a valid timestamp, L26) — both before this review ever
+ran. The review is an outside view of a candidate that had already been corrected twice. Had it run on the
+first version, it would have had plenty to say.
+
+**Delivery is unchanged and remains Richard's decision.** Nothing is pushed, no PR exists, and the review
+outcome authorises none of that. `gentle-ai review mode` was not touched.
