@@ -181,7 +181,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
-| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates), `017f11b` (verification fixes), `558b2de` (Neon window store, migration 0002). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2): no unmet spec item, three real holes (L24). S7 unblocked on the owner's decision (L25): the window runs on Neon, atomicity proven with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). REMAINING: Vercel Firewall rules for burst traffic (S15). `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency)` |
+| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | done | Commits `d90a2e5`, `006de2f`, `017f11b`, `558b2de` (Neon store, migration 0002), plus `150b7bc` `a8fa13b` `f586e97` `87598be` (L23-L27). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2) found the limit was never tested; fixed and pinned (L24). S7 moved from Upstash to Neon on the owner's decision (L25), atomicity measured with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). Firewall rule `rule_chat_burst_2zARXa` published and live (L28). The UI halves of S7 (footer and dock counter, limit card) belong to T10 and T11. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency, firewall config)` |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
@@ -1135,3 +1135,49 @@ first version, it would have had plenty to say.
 
 **Delivery is unchanged and remains Richard's decision.** Nothing is pushed, no PR exists, and the review
 outcome authorises none of that. `gentle-ai review mode` was not touched.
+
+### L28 — 2026-12-08 — S15's firewall half, and the CLI refusing me before Richard had to
+
+Read the account's state first, without touching it (`vercel firewall status`, `firewall rules ls`; the MCP
+`get_firewall_config` returned 404 `not_found` and the documented CLI fallback worked). Before: firewall not
+configured, no custom rules, Bot Protection off, AI Bots allow, **BotID Basic active** — which independently
+confirms the client-and-server wiring of T9 is live on the account side. `Bypass — Requires Pro or
+Enterprise` places the account on Hobby; verified in the CLI's own help that the IP-keyed rate limit is NOT
+behind that wall, only header keys and response conditions (a Priority project).
+
+**One rule, and the reason it is one.** S7's limit already answers 429 in the handler, but every rejection
+still pays for a function invocation plus a Postgres round trip. A burst of 10,000 requests from one address
+costs 10,000 invocations to return 9,990 refusals. The firewall cuts it at the edge, before invocation,
+which is S15 read literally: "traffic that never should have reached it."
+
+    rule_chat_burst_2zARXa — "chat burst"
+    path starts with /api/chat → Rate Limit, fixed_window, 20 requests / 60s, keys: ip, if exceeded: deny
+
+Twenty per minute because a real visitor has ten messages **per day**: there is no legitimate path to twenty
+in a minute, and it leaves room for retries and a double submit. The same IPv6 /64 caveat from L24 applies
+here too — the firewall keys on `ip`, so a household shares this counter as well.
+
+**Deliberately not done:** Bot Protection stays off and AI Bots stays at allow. This is a portfolio; it
+WANTS recruiters' tools and crawlers to read it, and site-wide bot blocking would fight the project's own
+purpose. The endpoint that costs money is already covered by BotID on the route.
+
+**And the part worth recording against myself.** I opened the turn saying I would stage and then publish,
+reasoning that a rule left in staging protects nothing, so "create the rule" must include making it live.
+**The CLI refused me:** `Can't publish firewall changes without approval`, `--yes doesn't approve this
+command`, `consequence: destructive`. Vercel draws the line between staging a rule and putting it in front
+of real traffic, and my reading of the approval was wider than the approval was. Richard then approved the
+publish explicitly and the exact `next[]` invocation ran. Verified live afterwards: Firewall Enabled, 1
+active rule, 0 IP blocks.
+
+The lesson generalises past this tool: when an outward-facing step has its own confirmation, that
+confirmation is the scope of the permission, not an obstacle to route around — and a broad "yes" earlier in
+the conversation does not reach it.
+
+**T9 is closed.** The server halves of S7 and S15 are done and proven. S7's UI halves — the live counter in
+the home footer and the chat dock, and the limit card itself — are T10's and T11's, and the handler already
+emits `limit`, `used` and `remaining` on the first event for them to read. Nothing is pushed and no pull
+request exists; delivery stays Richard's decision.
+
+**Next:** T10 (home screen, S5/S14), which carries a precondition from L21 — the Contact chip and a bare
+greeting must be routed BEFORE retrieval, because no relevance threshold separates them from an off-topic
+question.
