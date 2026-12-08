@@ -58,11 +58,33 @@ describe("T9 wiring trip wires (structural)", () => {
     expect(read("../app/api/chat/route.ts")).toMatch(new RegExp(`\\b${dep}\\b`));
   });
 
+  // Dropping `ipBucket` would key the limit on the exact address again, and every IPv6 visitor would get a
+  // fresh window per address they picked — silently, since the route still compiles and every test that
+  // uses a literal IPv4 key still passes.
+  it("buckets the resolved address before keying the limit", () => {
+    expect(read("../app/api/chat/route.ts")).toMatch(/ipBucket\(/);
+  });
+
   it("keeps the admission path free of a filesystem call, which traces the whole project into the bundle", () => {
     // Origin 2f49a07: one `node:fs` import in a runtime module under lib/ pulled the entire project into the
     // server bundle. Same trip wire the guard and the two T9 units carry.
     for (const file of ["../lib/chat/ratelimit-store.ts", "../lib/chat/ratelimit.ts", "../lib/chat/client-ip.ts"]) {
       expect(read(file)).not.toMatch(/from\s+["']node:fs["']|require\(["']fs["']\)/);
     }
+  });
+});
+
+// An empty-string VERCEL_ENV was unpinned: `if (!env.VERCEL_ENV)` and `=== undefined` behaved identically
+// under the old suite (verifier of 006de2f). They are not the same rule, and the difference decides whether
+// a deployment that sets the variable to "" gets a real ceiling or a per-process counter.
+describe("the Vercel check is presence, not truthiness", () => {
+  it("treats an empty VERCEL_ENV as being on Vercel, which is the safe reading", async () => {
+    const limiter = createRateLimiter({ store: resolveWindowStore({ VERCEL_ENV: "" }).store });
+    expect((await limiter.check("1.2.3.4")).reason).toBe("unavailable");
+  });
+
+  it("uses memory only when the variable is genuinely absent", async () => {
+    const limiter = createRateLimiter({ store: resolveWindowStore({}).store });
+    expect((await limiter.check("1.2.3.4")).allowed).toBe(true);
   });
 });
