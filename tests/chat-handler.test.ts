@@ -431,3 +431,57 @@ describe("guardrails at the seam (T8, S8)", () => {
     }
   });
 });
+
+// Found by the independent verifier of 261562f, reproduced before fixing: `k-figure` is `\b\d+\s?k\b`, so
+// the streamed prefix "3 k" matches while the finished "3 k8s" does not. The per-partial scan was therefore
+// STRICTER than the final guard and refused answers the final guard passes — the standing convention of
+// 336c477 inverted. The partial scan now only withholds output; the final guard alone decides.
+describe("the partial scan withholds, the final guard decides (verifier blocker)", () => {
+  const streamed = (text: string, size: number) =>
+    mockModel(JSON.stringify({ blocks: [{ type: "text", text }] }).match(new RegExp(`.{1,${size}}`, "g"))!);
+
+  it("does not refuse an answer whose streamed prefix matched a pattern the finished answer does not", async () => {
+    const text = "Used 3 k8s clusters and 5 Kubernetes nodes.";
+    for (const size of [1, 3, 8, 64]) {
+      const events = await readEvents(
+        await createChatHandler(deps({ languageModel: () => streamed(text, size) }))(post({ message: "stack?" })),
+      );
+      const done = events.find((e) => e.event === "done")!;
+      expect(String((done.data.blocks as { text: string }[])[0]!.text), `delta size ${size}`).toBe(text);
+    }
+  });
+
+  // Without the final guardAnswer call every test stayed green, because the partial scan caught the same
+  // text first. Prose never reaches partialOutputStream at all, so this is the case that pins it.
+  it("blocks a denylisted answer that only exists on the degraded-prose path", async () => {
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const events = await readEvents(
+        await createChatHandler(deps({ languageModel: () => mockModel(["His salary at that bank was high."]) }))(
+          post({ message: "pay?" }),
+        ),
+      );
+      const done = events.find((e) => e.event === "done")!;
+      expect(JSON.stringify(done.data)).not.toMatch(/salary/);
+      expect(String((done.data.blocks as { text: string }[])[0]!.text)).toMatch(/can't help with that topic here/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // The blocked path used to return early after sending `done`; deleting that return emitted `done` twice
+  // and no test noticed. The contract in sse.ts says done happens once.
+  it("emits exactly one done event on the blocked path", async () => {
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const events = await readEvents(
+        await createChatHandler(deps({ languageModel: () => streamed("His salary was high.", 8) }))(post({ message: "pay?" })),
+      );
+      expect(events.filter((e) => e.event === CHAT_EVENTS.done)).toHaveLength(1);
+      expect(events.filter((e) => e.event === CHAT_EVENTS.sources)).toHaveLength(1);
+      expect(events.some((e) => e.event === CHAT_EVENTS.error)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

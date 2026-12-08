@@ -27,11 +27,29 @@ import { textBlock, type ParsedAnswer } from "./response.ts";
  * Cross-language retrieval compresses distances, so the Spanish side (0.8878) has the narrower margin and
  * is the one to re-check first.
  *
- * 0.76 sits at the midpoint of the widest gap (0.6270 to 0.8878 is 0.7574), leaving about 0.13 on either
- * side, inside the 0.75-0.80 band L18 evidenced.
+ * 0.76 sits at the midpoint of the widest gap (0.6270 to 0.8878 is 0.7574), inside the 0.75-0.80 band L18
+ * evidenced.
  *
- * These numbers come from a five-document corpus. Re-measure when the corpus grows: re-running the L18
- * queries and moving this one constant is the whole change.
+ * RE-MEASURED 2026-12-07 against the same live table, with the five chip prompts of S6 in both languages.
+ * The margin is thinner than the L18 numbers suggested, and the bands cross again:
+ *   Me / Projects / Skills / Experience   0.4619 - 0.6716   (EN and ES)   accepted, comfortably
+ *   greeting "hi" 0.7413 / "hola" 0.7834                                  ACCEPTED / REFUSED
+ *   Contact chip  0.8389 (EN) / 0.7791 (ES)                               REFUSED
+ *   off-topic ES  0.8262                                                  refused, margin 0.066 not 0.13
+ *
+ * What that means, and what it does NOT mean:
+ * - For questions the corpus can actually answer, both languages land at 0.67 or closer. Parity holds and
+ *   the floor is nowhere near them. That is the case this constant is for, and it is sound.
+ * - The Contact chip and a bare greeting are not corpus questions at all: nothing in the corpus answers
+ *   them (there is no contact document, and S10/S14 put contact details in app config, never in a model
+ *   answer). They land in the boundary zone for that reason, and the English greeting slipping through at
+ *   0.7413 is the wrong half of that pair, not the Spanish one being refused.
+ * - So the fix is NOT to move this number: every value that admits the Contact chip also admits the
+ *   off-topic question. Those two inputs must be routed before retrieval, by T10's input adapters. The
+ *   trip wire for that is in tests/chat-relevance.test.ts.
+ *
+ * Re-measure when the corpus grows, with the chip prompts included; moving this one constant is the whole
+ * change on the threshold side.
  */
 export const RELEVANCE_MAX_TOP_DISTANCE = 0.76;
 

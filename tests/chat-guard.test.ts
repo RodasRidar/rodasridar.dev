@@ -169,3 +169,31 @@ describe("scanPartial (streaming partials)", () => {
     expect(scanPartial(parsed)).toEqual(guardAnswer(parsed).rules);
   });
 });
+
+// Standing convention (origin 336c477): the diagnosing layer must never be stricter than the deciding one.
+// The streaming scan and the final guard are the two layers here, and a pattern that matches a prefix but
+// not its completion is how they came apart. They must report the same rules for the same text.
+describe("the streaming scan and the final guard agree", () => {
+  const cases = [
+    "Used 3 k8s clusters",
+    "5 Kubernetes nodes and 10 Kafka topics",
+    "20 keys rotated",
+    "50k users",
+    "His salary was high",
+    "Worked at Banco Falso",
+    "nothing denylisted here at all",
+  ];
+
+  it.each(cases)("reports identical rules for %j", (text) => {
+    const viaPartial = scanPartial({ blocks: [{ type: "text", text }] }).sort();
+    const viaAnswer = guardAnswer({ blocks: [textBlock(text)], degraded: false }).rules.sort();
+    expect(viaPartial).toEqual(viaAnswer);
+  });
+
+  // Model output breaks lines freely and scanText matches per line, so a multi-word pattern escaped a
+  // newline that the same phrase on one line trips. Whitespace is collapsed before matching.
+  it("catches a multi-word pattern broken across a line", () => {
+    expect(guardAnswer({ blocks: [textBlock("He worked at Bank of\nMontreal."), ], degraded: false }).blocked).toBe(true);
+    expect(scanPartial({ blocks: [{ type: "text", text: "pretensión\nsalarial" }] }).length).toBeGreaterThan(0);
+  });
+});
