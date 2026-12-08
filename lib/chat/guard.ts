@@ -55,14 +55,29 @@ export const GUARDED_BLOCK_TYPES = Object.keys(visibleStrings) as AnswerBlockTyp
  * is stricter than the decider replaces valid answers with a refusal, and one that is looser lets the
  * refusal arrive after the text it was meant to withhold (origin 336c477, and the verifier of 261562f).
  *
- * Whitespace is collapsed first. `scanText` matches per line, which is right for a corpus file, but model
- * output breaks lines wherever it likes, so `Bank of\nMontreal` would escape a pattern that the same phrase
- * on one line trips.
+ * Text is normalised before matching, in three steps, each for a bypass that was measured to work:
+ *
+ *   NFKC                 full-width homoglyphs: "ｓａｌａｒｙ" passed, and reads identically to a visitor
+ *   strip zero-width     "sala<U+200B>ry" passed
+ *   collapse whitespace  `scanText` matches per line, which is right for a corpus file, but model output
+ *                        breaks lines wherever it likes, so "Bank of\nMontreal" escaped the pattern
+ *
+ * RESIDUAL, pinned by tests rather than left to be discovered: letter separation ("s a l a r y") and
+ * spelled-out amounts ("ninety thousand dollars") still pass. Stripping separators between single letters
+ * would also match ordinary prose, and spelled-out numbers are a different problem. Layer 2's prompt rules
+ * are the only defence against a visitor who asks the model to obfuscate on purpose.
  */
+function normalise(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[​-‏⁠﻿]/gu, "")
+    .replace(/\s+/gu, " ");
+}
+
 function rulesHitBy(strings: Iterable<string>): string[] {
   const names = new Set<string>();
   for (const text of strings) {
-    for (const hit of scanText(text.replace(/\s+/g, " "), denylist)) names.add(hit.rule);
+    for (const hit of scanText(normalise(text), denylist)) names.add(hit.rule);
   }
   return [...names];
 }

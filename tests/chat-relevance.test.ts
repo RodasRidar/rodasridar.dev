@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   assessRelevance,
   offTopicAnswer,
   RELEVANCE_MAX_TOP_DISTANCE,
 } from "../lib/chat/relevance.ts";
+import { guardAnswer, scanPartial } from "../lib/chat/guard.ts";
 import { parseAnswer } from "../lib/chat/response.ts";
 import type { Retrieved } from "../lib/db/retrieve.ts";
 
@@ -13,6 +13,8 @@ const ON_TOPIC_TOP1 = { enBanking: 0.627, esBanking: 0.5988, enForecast: 0.5307,
 const OFF_TOPIC_TOP1 = { en: 0.9367, es: 0.8878 };
 /** The same Spanish off-topic question, re-measured live on 2026-12-07: the margin shrank to 0.066. */
 const OFF_TOPIC_REMEASURED_ES = 0.8262;
+/** The S6 Contact chip, measured live on 2026-12-07. Farther than the off-topic question above. */
+const CONTACT_CHIP = { en: 0.8389, es: 0.7791 };
 const SECONDARY_ON_TOPIC = { en: 0.8936, es: 0.8672 };
 
 function chunk(distance: number, id = "doc#_intro"): Retrieved {
@@ -115,17 +117,14 @@ describe("off-topic refusal", () => {
     for (const word of ["proyectos", "experiencia", "habilidades"]) expect(es).toContain(word);
   });
 
-  it("contains nothing the committed output denylist would block", () => {
-    const { patterns } = JSON.parse(readFileSync("content/corpus/denylist.json", "utf8")) as {
-      patterns: { name: string; pattern: string; flags: string }[];
-    };
-    expect(patterns.length).toBeGreaterThan(0);
-    for (const locale of ["en", "es"] as const) {
-      const text = JSON.stringify(offTopicAnswer(locale).blocks);
-      for (const p of patterns) {
-        expect(new RegExp(p.pattern, p.flags).test(text), `${locale} matches ${p.name}`).toBe(false);
-      }
-    }
+  // Asked of the RUNTIME matcher, not of a copy of it. This test used to re-read the JSON and rebuild its
+  // own regexes, which ignored `terms`, ignored compile's default "u" flag and skipped the normalisation
+  // step, so it could pass while the real guard disagreed — the exact drift `denylist-rules.ts` was
+  // extracted to prevent (review review-e57b757e9a9e36ca, R2-004 and R3-offtopic-copy-test-skips-terms).
+  it.each(["en", "es"] as const)("is not blocked by the real output guard (%s)", (locale) => {
+    const answer = offTopicAnswer(locale);
+    expect(guardAnswer(answer).blocked).toBe(false);
+    expect(scanPartial(answer)).toEqual([]);
   });
 });
 
@@ -155,18 +154,30 @@ describe("the floor against the real chip prompts (measured 2026-12-07)", () => 
   // admits the off-topic question. The Contact chip is not a corpus question — S10/S14 put contact details
   // in app config — so T10's input adapter must route it before retrieval. Same for a bare greeting.
   it("refuses the Contact chip and a Spanish greeting, which is T10's routing problem, not a threshold one", () => {
-    expect(assessRelevance(top(0.8389)).relevant).toBe(false); // Contact/en
-    expect(assessRelevance(top(0.7791)).relevant).toBe(false); // Contact/es
+    expect(assessRelevance(top(CONTACT_CHIP.en)).relevant).toBe(false);
+    expect(assessRelevance(top(CONTACT_CHIP.es)).relevant).toBe(false);
     expect(assessRelevance(top(0.7834)).relevant).toBe(false); // "hola"
     expect(assessRelevance(top(0.7413)).relevant).toBe(true); // "hi" — the half that is wrong
-    // The inversion itself: the legitimate chip is farther away than the off-topic question.
-    expect(0.8389).toBeGreaterThan(0.8262);
+  });
+
+  // The inversion itself, asked of the code rather than of two literals. `expect(0.8389)
+  // .toBeGreaterThan(0.8262)` stood here and could never fail: it compared two constants and said nothing
+  // about assessRelevance (review review-e57b757e9a9e36ca, R2-003). What matters is the consequence: there
+  // is no value of the constant that admits the Contact chip and still refuses the off-topic question.
+  it("has no threshold that admits the Contact chip without admitting the off-topic question", () => {
+    const admitsContact = (floor: number) => CONTACT_CHIP.en <= floor;
+    const refusesOffTopic = (floor: number) => OFF_TOPIC_REMEASURED_ES > floor;
+    for (let floor = 0.6; floor <= 1.0; floor = Number((floor + 0.005).toFixed(3))) {
+      expect(admitsContact(floor) && refusesOffTopic(floor), `floor ${floor}`).toBe(false);
+    }
+    // And the constant in force refuses both, which is the behaviour T10 has to route around.
+    expect(assessRelevance(top(CONTACT_CHIP.en)).relevant).toBe(false);
+    expect(assessRelevance(top(OFF_TOPIC_REMEASURED_ES)).relevant).toBe(false);
   });
 
   // The doc comment used to claim about 0.13 of margin, from L18's 0.8878. Re-measured, it is 0.066.
   it("keeps the off-topic question out, with the margin that was actually measured", () => {
-    const offTopicEs = 0.8262;
-    expect(assessRelevance(top(offTopicEs)).relevant).toBe(false);
-    expect(offTopicEs - RELEVANCE_MAX_TOP_DISTANCE).toBeCloseTo(0.066, 3);
+    expect(assessRelevance(top(OFF_TOPIC_REMEASURED_ES)).relevant).toBe(false);
+    expect(OFF_TOPIC_REMEASURED_ES - RELEVANCE_MAX_TOP_DISTANCE).toBeCloseTo(0.066, 3);
   });
 });

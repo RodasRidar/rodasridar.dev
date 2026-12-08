@@ -408,7 +408,10 @@ describe("guardrails at the seam (T8, S8)", () => {
     }
   });
 
-  // Aborting the upstream call to stop paying for a blocked answer must not look like a dropped client.
+  // A blocked answer is a fourth outcome and must not be reported as any of the other three. Note what the
+  // handler deliberately does NOT do: it never aborts the upstream call on a block, because the decision
+  // belongs to the finished answer, so a blocked answer still costs a full generation. That cost is the
+  // price of not deciding on a prefix (review review-e57b757e9a9e36ca, R2-001 and R4-partial-suppression).
   it("reports a guard block as neither a pipeline failure nor a client disconnect", async () => {
     const errors: unknown[] = [];
     const infos: unknown[] = [];
