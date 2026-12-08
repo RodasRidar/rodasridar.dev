@@ -186,7 +186,19 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
 | T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | done | Commits `d90a2e5`, `006de2f`, `017f11b`, `558b2de` (Neon store, migration 0002), plus `150b7bc` `a8fa13b` `f586e97` `87598be` (L23-L27). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2) found the limit was never tested; fixed and pinned (L24). S7 moved from Upstash to Neon on the owner's decision (L25), atomicity measured with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). Firewall rule `rule_chat_burst_2zARXa` published and live (L28). The UI halves of S7 (footer and dock counter, limit card) belong to T10 and T11. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency, firewall config)` |
 | T10 | S5, S6, S7, S14 | delegated: 1 writer (Sonnet), seam and re-measurement inline | done | Commits `fabc590` (routing, the high-risk unit, alone so review can take it), `5f1fa2e` (home screen, SSE client, counter endpoint) and `fbd2c62` (the review's advisories, L31). 719 tests across 24 files; build, lint, corpus:lint, tsc pass and `/` builds static. The writer's 10 mutations all went red (L30). Parent spot check re-measured the chip prompts live and overturned the premise the brief was written on: the committed Contact prompt is ACCEPTED by the floor, not refused (L30), so the fixtures, three module comments and two test comments were corrected and each prompt is now pinned to its literal. S6's chat-dock pills and S7's dock counter are MOUNTED here, unstyled-but-tokened; T11 restyles them (an earlier version of this row said they stayed on T11, which review finding R2-002 showed was false). `Risk: item 2 (guard order), item 3 (greeting no longer reaches the model)` |
-| T11 | S5, S6, S14 | delegated: 1 writer (Sonnet), levels decided inline | in progress | Chat screen: thread, the four structured blocks, sticky dock, and S5's level labels. The level is emitted server-side on `done` (L32), never inferred from the blocks. |
+| T11 | S3, S4, S5, S6, S7, S14 | delegated: 1 writer (Sonnet), levels decided inline, spot check inline | done |
+Chat screen: thread, the four structured block components, the S3 attribution badge, the S4 streaming
+cursor with partial text, the S7 limit card, the sticky dock, and S5's level labels. `lib/chat/level.ts`
+decides the level and `doneData` builds all three `done` payloads, so the emission points cannot disagree
+(L32, L33). 793 tests across 26 files; lint, tsc, corpus:lint pass and `/` still builds static.
+Parent spot check ran four independent mutations against the wiring and each went red (L33): inferring the
+level client-side from `block.type` (13 failures), giving a degraded answer a level (4), emitting the
+off-topic refusal as a model answer (1), and dropping the guard-blocked flag (1). The level 1 LABEL was
+corrected inline: it said "scripted card" where three of the four scripted paths are plain sentences.
+`Risk: none`. The writer's own line said item 3; corrected on re-reading the list, which excludes
+adding an optional field, and both sides of this payload ship in the same deploy. The medium tier's
+writer self-verification plus the parent's four mutations were therefore the whole requirement, and
+`review assess` on the two commits returns `review_due: false` (`under_budget`), so the slice stays open. |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
 | T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
 | T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
@@ -1380,3 +1392,35 @@ are, and `sources` fires before generation. A badge on an answer nobody has writ
 guessed and then corrected; the routed path emits both events at once anyway.
 
 **Next:** T11, briefed to one Sonnet writer on the owner's standing instruction for implementation work.
+
+---
+
+**L33 — T11 done, and the spot check that did not take the writer's word (2026-12-08).** The level landed
+exactly as L32 decided it: `lib/chat/level.ts` holds `answerLevelOf` and `doneData`, the three `done`
+emissions in `handler.ts` all go through that one constructor, and the client validates the value with
+`isAnswerLevel` and drops it whenever either side calls the answer degraded. No component reads
+`block.type` to decide a label; the only switch on `block.type` is the renderer, which is its job.
+
+**The writer decided one thing the brief's table had no row for, and decided it right.** The output guard
+replaces a blocked answer with its own fixed refusal, and that answer is not marked degraded. Under the
+brief's four rows it would have been labelled `free` — the model credited with a sentence the server wrote,
+which is the off-topic mislabel again. `LevelInput` gained an optional `blocked` flag and a blocked answer
+is `scripted`. That is a fifth path, now named.
+
+**Four mutations run by the parent, each independently, each red.** Inferring the level from `block.type`
+in the client: 13 failures. Letting a degraded answer carry a level: 4. Emitting the off-topic refusal with
+`origin: "model"`: 1. Dropping `blocked: answer.blocked` at the model emission: 1. The claim that the level
+is provenance is therefore pinned, not merely written in a comment.
+
+**One correction made inline.** The level 1 label read "Level 1 · Scripted card" / "Nivel 1 · Tarjeta
+guionizada", taken from the design's `(Level 1: Animated Cards)` comment. That comment describes the chips.
+Three of the four scripted paths — the greeting, the off-topic refusal and the guard's refusal — are plain
+sentences, so the label was a false statement about most of the answers it would appear on, in the one place
+this feature exists to be honest about. It now reads "Scripted answer" / "Respuesta guionizada", and the
+reason is written beside the field so it is not re-prettified later.
+
+**Verified:** 793 tests across 26 files, `pnpm lint`, `npx tsc --noEmit`, `pnpm corpus:lint` and
+`pnpm build` all clean, `/` prerendered static, `/api/chat` and `/api/chat/limit` dynamic.
+
+**Next:** T12 (i18n and the language switcher, S9). `OPENROUTER_API_KEY` is still absent from the Vercel
+project environment, so a deploy today answers every chat request with an error.
