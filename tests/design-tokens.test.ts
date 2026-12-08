@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -144,24 +144,33 @@ describe("no hard-coded hex outside globals.css", () => {
       return statSync(p).isDirectory() ? walk(p) : p.endsWith(".tsx") ? [p] : [];
     });
   }
-  // app/page.tsx is the untouched create-next-app scaffold; T10 replaces it
-  // and must delete this entry so the rule applies to every file.
-  const SCAFFOLD_ALLOWLIST = ["app/page.tsx"];
 
-  it("app/**/*.tsx has no hex colour literals", () => {
-    const offenders = walk("app")
-      .filter((f) => !SCAFFOLD_ALLOWLIST.includes(f))
-      .filter((f) => HEX_LITERAL.test(readFileSync(f, "utf8")));
+  // The scaffold allowlist (`app/page.tsx`) expired in T10, when the page was replaced: the rule now covers
+  // every file, with no exemption to maintain. `components/` is scanned too, because that is where the
+  // screen's markup lives and a rule that skipped it would guard an empty directory.
+  const scanned = [...walk("app"), ...walk("components")];
+
+  it("app/**/*.tsx and components/**/*.tsx have no hex colour literals", () => {
+    const offenders = scanned.filter((f) => HEX_LITERAL.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
   });
 
-  // Trip wire. The allowlist above is an exemption with an expiry date: it
-  // exists only because the scaffold page still carries hex literals. The
-  // moment that stops being true, this test fails and names the entry to
-  // delete, so the exemption cannot outlive the reason for it.
-  it.each(SCAFFOLD_ALLOWLIST)("%s still earns its allowlist entry", (file) => {
-    const reason = `${file} no longer needs an exemption: delete it from SCAFFOLD_ALLOWLIST in this file so the hex rule covers it.`;
-    expect(existsSync(file), reason).toBe(true);
-    expect(HEX_LITERAL.test(readFileSync(file, "utf8")), reason).toBe(true);
+  // Trip wire for the rule itself: it must be looking at the files it claims to. If the page moved or the
+  // components directory emptied, an empty scan would pass this describe block forever.
+  it("really scans the home page and the screen's components", () => {
+    expect(scanned).toContain(join("app", "page.tsx"));
+    expect(scanned.some((f) => f.startsWith(join("components", "chat")))).toBe(true);
+  });
+
+  it("the scan catches a literal (the detector is not vacuous)", () => {
+    expect(HEX_LITERAL.test('className="bg-[#3B82F6]"')).toBe(true);
+  });
+
+  // `--color-*: initial` in @theme deletes the stock palette, so a raw palette class compiles to nothing and
+  // fails silently. Pinned for the files T10 added: they must use the semantic tokens.
+  it("components use semantic tokens, not the removed stock palette", () => {
+    const RAW_PALETTE = /\b(?:bg|text|border|ring|fill|stroke|from|to|via)-(?:zinc|gray|slate|neutral|stone|red|blue|green|amber|sky|indigo)-\d{2,3}\b/;
+    const offenders = scanned.filter((f) => RAW_PALETTE.test(readFileSync(f, "utf8")));
+    expect(offenders).toEqual([]);
   });
 });
