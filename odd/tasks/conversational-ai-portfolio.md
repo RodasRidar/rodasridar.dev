@@ -182,7 +182,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
 | T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | done | Commits `d90a2e5`, `006de2f`, `017f11b`, `558b2de` (Neon store, migration 0002), plus `150b7bc` `a8fa13b` `f586e97` `87598be` (L23-L27). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2) found the limit was never tested; fixed and pinned (L24). S7 moved from Upstash to Neon on the owner's decision (L25), atomicity measured with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). Firewall rule `rule_chat_burst_2zARXa` published and live (L28). The UI halves of S7 (footer and dock counter, limit card) belong to T10 and T11. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency, firewall config)` |
-| T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
+| T10 | S5, S6, S7, S14 | delegated: 1 writer (Sonnet), seam and re-measurement inline | done | Commits `fabc590` (routing, the high-risk unit, alone so review can take it) and `5f1fa2e` (home screen, SSE client, counter endpoint). 703 tests across 23 files; build, lint, corpus:lint, tsc pass and `/` builds static. The writer's 10 mutations all went red (L30). Parent spot check re-measured the chip prompts live and overturned the premise the brief was written on: the committed Contact prompt is ACCEPTED by the floor, not refused (L30), so the fixtures, three module comments and two test comments were corrected and each prompt is now pinned to its literal. S6's chat-dock pills and S7's dock counter stay on T11. `Risk: item 2 (guard order), item 3 (greeting no longer reaches the model)` |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
 | T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
@@ -1181,3 +1181,100 @@ request exists; delivery stays Richard's decision.
 **Next:** T10 (home screen, S5/S14), which carries a precondition from L21 — the Contact chip and a bare
 greeting must be routed BEFORE retrieval, because no relevance threshold separates them from an off-topic
 question.
+
+### L29 — T10 briefed: the home state, and the three seams the writer could not decide (2026-12-08)
+
+Owner's words: *"Dale T10 en una subconversacion"*. So the route is `delegated: 1 writer (Sonnet)` on the
+owner's instruction. No size trigger fired: T10 is one unit of behaviour, and the Writer trigger would have
+left it inline. Recorded here so a skipped-trigger reading of the table is not possible.
+
+Three decisions were made before the brief, because no single writer can see them:
+
+1. **Input routing goes BEFORE the rate limit, after the bot check.** The admission order is now
+   `parseChatRequest` -> bot check -> `rateLimitKey` -> input routing -> limit check -> retrieval -> model.
+   A locally routed answer (Contact chip, bare greeting) calls neither retrieval nor the model, so it must
+   not spend one of S7's ten messages. What makes moving that gate safe is not the code: it is the published
+   firewall rule `rule_chat_burst_2zARXa` (L28), which caps `path starts with /api/chat` at 20 req/60s per
+   IP. Without that rule this would be an unmetered path. `Risk: item 2` — it reorders a guard reviewed in
+   T9, so the writer owes two tests: a routed input never reaches the limiter, and a real question still does.
+
+2. **The home footer counter cannot come from the `sources` event.** S7 asks for a live counter in the home
+   footer, but on the home screen no answer has been requested yet, so there is no first event to read. The
+   honest options were a server component reading `peek()` per request, which turns a static hero into a
+   function invocation plus a Neon round trip for every crawler, or a small read-only endpoint fetched after
+   hydration, which crawlers never call because they do not run JS. Chose the second: `GET /api/chat/limit`,
+   `peek` only, never recording. It falls under the same firewall prefix, so it needed no new rule. When the
+   store cannot answer, the footer shows the policy and no number: a counter that cannot read does not
+   pretend, which is the same rule the store itself follows (L23).
+
+3. **The Contact chip is recognised by its prompt text, not by an `intent` field.** S6 says a chip is "an
+   input adapter, not a separate code path", so no new request field. The prompt is a shared constant, and
+   matching it normalized is deterministic; typed text identical to the chip gets the same answer, which is
+   correct. Only Contact and bare greetings route locally — the other four chips measure 0.46-0.67 and go
+   through RAG, pinned by test so nobody routes them later.
+
+**Next:** the writer's result, then a parent spot check and the full suite.
+
+### L30 — T10 done, and the measurement that overturned the brief's premise (2026-12-08)
+
+The writer delivered all six pieces and reported honestly that it had written the tests after the code, so
+RED was retroactive (it restored the previous `handler.ts` from `git show HEAD:` and watched six files fail
+on missing imports). Weak evidence on its own. What carries the weight instead is the mutation table: ten
+mutations applied, run, reverted, every one caught — route nothing locally (42 failed), Contact reaches
+retrieval (19), greeting matched by prefix (9), routing moved after the limiter (5), `peek` replaced by
+`check` (6), missing counter read as zero (3), 429 turned into a generic error (3), chip builds a different
+request shape (22), routed answer fakes the counter (3), limit status folded into error (1). A guard with no
+mutation behind it is a claim; these have one.
+
+**It also reported that it had written the chip prompts itself, and that they were not the strings behind
+the 2026-12-07 measurements.** The comments it wrote nonetheless carried those numbers. That is the drift
+this project has a convention against (`336c477`), so the prompts were measured live against the real table
+before accepting anything:
+
+```
+floor 0.76        me      projects  skills   experience  contact     top-1 chunk
+  EN            0.6589    0.5392    0.5684    0.3446     0.6618      experience#_intro (all ten)
+  ES            0.6575    0.5465    0.5838    0.3757     0.6520
+  greetings     hi 0.7413 ACCEPT    hola 0.7834 REFUSE   (both unchanged from 2026-12-07)
+```
+
+Two findings, and the second is the one that matters.
+
+1. The four RAG chips land at 0.3446-0.6589, inside the floor with 0.09 of margin at worst. The comments
+   claiming 0.46-0.67 were describing prompts nobody sends; corrected everywhere, with each prompt now
+   pinned beside the literal it was measured with, so a reword fails the fixture and asks for a
+   re-measurement instead of silently invalidating the number. Verified by mutation: rewording the Contact
+   prompt turns `contact/en is still the exact prompt that was measured` red.
+
+2. **The committed Contact prompt is ACCEPTED by the floor at 0.6618 / 0.6520, where the uncommitted
+   2026-12-07 phrasing was refused at 0.8389 / 0.7791.** It names Richard and reads like a corpus question,
+   so it retrieves close. So L21's conclusion — that no threshold separates the chip from an off-topic
+   question — is no longer true of the prompt the site sends, and a threshold would now divide them.
+
+   The routing is not weakened by that. It is the only thing standing between the visitor and a worse
+   failure: there is no contact document, so an ACCEPTED chip hands "how do I reach Richard" to the model
+   with an EXPERIENCE document as its context, and answering from the wrong source is what S8's first layer
+   exists to prevent. A refusal at least said "I don't know that". The verdict flipping on wording is the
+   argument for matching the chip's IDENTITY and never its distance, which is what `route-input.ts` does.
+
+Why every one of the ten prompts tops out on the same chunk: the table holds **five chunks, one per
+document** (4castly, ai-whatsapp-chatbots, experience, hermes, magrolabs). `experience#_intro` is simply the
+closest of five, not the corpus answering the question. Every distance recorded in this repository is a
+fixture of that five-chunk table and has to be re-measured when the seed is filled in — there is still no
+contact, bio, faq or skill document, which is the owner's CV and READMEs.
+
+Decisions the writer made that the brief left open, accepted as written: the counter fields are omitted
+entirely on the routed path rather than faked, and the client treats a missing field as no new information;
+the Contact prompt matches in both languages whatever the request locale says; the greeting list is closed
+and includes "hi there", "good morning" and the Spanish siblings; the Contact chip still answers at 10/10,
+which is a consequence of the order fixed in L29 and is pinned by a test; the three non-text blocks render a
+one-line stand-in until T11; the locale is fixed to `"en"` in `page.tsx` until T12.
+
+Parent spot check: `pnpm vitest run` re-run (703 passed), `npx tsc --noEmit` clean after the build, `pnpm
+build` shows `/` static with `/api/chat` and `/api/chat/limit` dynamic, `pnpm corpus:lint` OK, and a grep
+confirmed no hex literal and no removed-palette class in `app/` or `components/`. The writer's scratch
+directories outside the worktree were removed.
+
+**Next:** T11 (chat screen, S5/S6/S14). Two things to settle first, both the owner's: the four RAG chips
+should be re-measured once the corpus seed is filled in, and the two-axis reading of the interaction levels
+is still unconfirmed.
