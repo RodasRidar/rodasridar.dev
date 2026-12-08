@@ -181,7 +181,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T6 | S5 | inline | done | Commit `5dc4725`: `lib/chat/response.ts`, the five S5 block types as a Zod discriminated union plus `parseAnswer`, total by contract. 16 pure tests RED then GREEN (183 total). Build, lint, corpus:lint pass; assess `medium`, `review_due: false`, `under_budget`. `Risk: none`. Rendering each block type from a fixture belongs to T11; this task owns the contract and the degradation |
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
-| T9 | S7, S15 | inline | pending | IP rate limit, counter, limit card, BotID, firewall rules |
+| T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam | in progress | Commits `d90a2e5` (window policy + address resolution), `006de2f` (admission gates on the route). 440 tests; build, lint, corpus:lint, tsc pass. BLOCKED on one owner decision: no durable window store is provisioned, so a deployed request answers 503 by design (see L23). Vercel Firewall rules for burst traffic still open. `Risk: item 2 (guards), item 5 (botid dependency)` |
 | T10 | S5, S14 | inline | pending | Home screen: hero, input pill, chips, counter |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
@@ -894,3 +894,79 @@ Text is now NFKC-normalised and stripped of zero-width characters before matchin
 | `R4` full-generation cost of a blocked answer | Inherent to the fix, not an oversight. Aborting early is deciding on a prefix |
 
 **Checks after the fixes:** 357 tests, `pnpm build`, `pnpm lint`, `pnpm corpus:lint` pass; `tsc --noEmit` clean.
+
+### L23 — 2026-12-07 — T9: the gates are wired, and the limit refuses rather than pretends
+
+Two parallel Sonnet writers on disjoint surfaces (the window policy, the address resolution), the seam
+written inline, because the order of the gates is a decision no single writer could see.
+
+**Order of admission, cheapest gate first.** JSON and schema validation is free, so a malformed body costs
+neither a bot check nor a rate-limit slot. The bot check runs next, before anything is keyed, because S15
+asks for "traffic that never should have reached it" and a bot must not spend a visitor's quota. Then the
+key, then the limit — and the limit is checked **before** `retrieveChunks`, which is where the paid
+embedding call lives. Pinned by a test that records the call order rather than asserting each call in
+isolation.
+
+**The three dependencies are required, not optional.** Proved, not assumed: removing `checkBot` from the
+route's `createChatHandler` call fails `tsc` with `TS2345 ... Property 'checkBot' is missing`. An optional
+guard that nobody wires is a guard that is off, with nothing to say so — the T8 lesson applied before it
+could repeat.
+
+**A refused request does not count.** Otherwise every retry pushes the window forward and a client that
+keeps trying never recovers. Pinned by a test that hammers twenty hours of retries and checks the visitor
+gets back in.
+
+**A store failure and a spent window are told apart.** `reason: "unavailable"` answers 503, `reason:
+"limit"` answers 429. Reporting an outage as a spent limit would show a limit card to someone who never
+sent a message, and would hide the outage from whoever watches the error rate.
+
+**An unreadable address is refused, never pooled.** `clientIp` returns `undefined` rather than a
+placeholder, and the route turns that into a 400 on Vercel. A shared `"unknown"` bucket would let one
+client spend the quota of every visitor whose address could not be read. The leftmost `x-forwarded-for`
+entry is also never skipped: a malformed primary makes the whole value unusable instead of falling back to
+`x-real-ip`, which an attacker who can set one header can usually set too.
+
+The trust boundary is the **platform's**, not the code's. Vercel's own documentation states that it
+overwrites `x-forwarded-for` and does not forward external IPs; that sentence is quoted in
+`lib/chat/client-ip.ts` together with the four places the guarantee does not hold (`next dev`,
+`next start`, self-hosting, another proxy in front).
+
+**THE OPEN DECISION, and why the deployment refuses until it is made.** `createMemoryStore()` counts inside
+one process. Vercel Functions run many instances and Fluid Compute recycles them, so a per-process counter
+on a deployed route means ten messages *per instance per lifetime* — no ceiling at all, on an endpoint that
+spends money. S7 calls the limit "the cost ceiling", so a deployment without a durable store has no
+ceiling, and the honest answer to a request it cannot bound is to refuse it. `resolveWindowStore` therefore
+hands a **failing** store to any deployment (production and preview alike, since a preview is public too),
+which the limiter turns into `unavailable` and the route answers 503. Local development keeps the memory
+store, where one process is the whole deployment.
+
+So the endpoint is now safe to deploy and useless to deploy, in that order. The two candidates are Upstash
+Redis, which S7 names, and the already-provisioned Neon Postgres. `WindowStore.admit` documents what either
+has to honour — prune, count and conditional insert as **one atomic step**, or two concurrent requests both
+read nine — with the single-Lua-script recipe for Redis and the one-transaction recipe for Postgres.
+Nothing has been provisioned: that is the owner's call, because one option creates a third-party resource.
+
+**Verified bots are let through**, keyed and rate limited like any other visitor. A recruiter's agent
+reading this site is the audience, not the threat, and its BotID signal *is* valid, which is what S15 asks
+for. Narrowing this to an allowlist of names is recorded as the owner's decision rather than taken here.
+
+**A failing bot check falls differently by environment**, and the asymmetry is deliberate: on Vercel it is
+an open door on a paid endpoint, so the caller is treated as a bot; locally it is only the absence of the
+platform, so the request goes through. `checkBotId()` throws outside Vercel with `VERCEL_OIDC_TOKEN is not
+set`, so without that split the route would be unusable in development.
+
+**BotID level: Basic**, free on every plan. Deep Analysis is billed per `checkBotId()` call (Pro: $1 per
+1,000) and is not a default anybody gets to choose silently.
+
+**The limit card carries facts, not copy.** No wording and no booking URL in the payload, the same reason
+`contact_card` carries no address: the copy is T12's and `getBookingUrl()` is T13's, and a payload that
+embedded either would make the route the second place the site's contact details live.
+
+**Two structural trip wires**, for the two files no unit test can import. One asserts `/api/chat` with
+method `POST` is in BotID's `protect` list — a route missing from it makes every real visitor report as a
+bot, which is the documented way BotID appears broken. The other asserts the route still passes all three
+dependencies. Both prove only that the wiring is present, which is labelled in the test file, because both
+of these failures are silent.
+
+**Still open in T9:** the durable store (blocked on the owner), and Vercel Firewall rules for burst traffic,
+which need dashboard or API access and change account-level configuration.
