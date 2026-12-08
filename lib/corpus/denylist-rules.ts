@@ -25,9 +25,26 @@ export type DenylistFile = {
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * `g` and `y` make `RegExp.test` advance `lastIndex`, so the same rule applied twice to the same text
+ * disagrees with itself. Measured on `new RegExp("salary", "giu")`: true, false, true, false.
+ *
+ * The corpus linter compiled a fresh list per run and applied each rule once per file, which kept this
+ * latent. The chat output guard compiles once at module load and reuses the rules for every partial of
+ * every request, so there a single `g` in this JSON would disable the guard on every other call, silently.
+ * Rejected rather than stripped: a guard that quietly rewrites its own policy is worse than one that stops.
+ */
+const STATEFUL_FLAGS = /[gy]/;
+
 export function compile(file: DenylistFile, layer: DenyRule["layer"], source: string): DenyRule[] {
   const rules: DenyRule[] = [];
   for (const entry of file.patterns ?? []) {
+    if (entry.flags !== undefined && STATEFUL_FLAGS.test(entry.flags)) {
+      throw new Error(
+        `Denylist pattern "${entry.name}" in ${source} carries stateful flags "${entry.flags}": g and y make ` +
+          `RegExp.test advance lastIndex, so a rule reused across requests would match only every other time.`,
+      );
+    }
     try {
       rules.push({ name: entry.name, layer, regex: new RegExp(entry.pattern, entry.flags ?? "u") });
     } catch (error) {
