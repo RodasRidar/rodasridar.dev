@@ -20,6 +20,7 @@
  * that was refused.
  */
 import { CHAT_EVENTS, type ChatEventName } from "./sse.ts";
+import { isAnswerLevel, type AnswerLevel } from "./level.ts";
 import { parseAnswer, type ParsedAnswer } from "./response.ts";
 import type { ChatRequest } from "./request.ts";
 
@@ -42,7 +43,8 @@ export type ChatClientEvent =
   | { type: "sources"; ids: string[]; model: string; counter: CounterUpdate }
   /** A partial payload as the object fills. Unvalidated by design: `done` replaces it with the real answer. */
   | { type: "answer"; partial: unknown }
-  | { type: "done"; answer: ParsedAnswer }
+  /** `level` is provenance the SERVER decided (level.ts); absent for a degraded answer or an unknown value. */
+  | { type: "done"; answer: ParsedAnswer; level?: AnswerLevel }
   | { type: "limit"; limit: LimitState }
   | { type: "unavailable" }
   | { type: "error"; reason: "pipeline" | "http" | "network" | "stream"; message?: string };
@@ -195,7 +197,11 @@ export async function readChatResponse(
           : data.degraded === true
             ? { blocks: parsed.blocks, degraded: true, ...(typeof data.reason === "string" ? { reason: data.reason } : {}) }
             : parsed;
-        onEvent({ type: "done", answer });
+        // The level is read, validated, and never derived. An unknown string is no level. A degraded answer
+        // carries none whichever side noticed the degradation: this side may have degraded a payload the
+        // server called structured, and a label on that would describe an answer the visitor is not reading.
+        const level = !answer.degraded && isAnswerLevel(data.level) ? data.level : undefined;
+        onEvent({ type: "done", answer, ...(level !== undefined ? { level } : {}) });
         finished = true;
       } else if (name === CHAT_EVENTS.error) {
         onEvent({ type: "error", reason: "pipeline", message: isRecord(data) && typeof data.error === "string" ? data.error : undefined });

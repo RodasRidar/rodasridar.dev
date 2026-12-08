@@ -2,8 +2,9 @@
 
 /**
  * The five chips (S6). `variant="cards"` is the home screen's large cards with icons; `variant="pills"` is
- * the chat dock's compact horizontal scroller. BOTH are mounted by `chat-shell.tsx` already: the pills ship
- * unstyled-but-tokened so the dock works, and T11 restyles them rather than mounting them. The comment here
+ * the chat dock's compact horizontal scroller. BOTH are mounted by `chat-shell.tsx` already: the pills shipped
+ * unstyled-but-tokened in T10 so the dock worked, and T11 restyled them (smaller, one row that scrolls
+ * sideways with the scrollbar hidden) rather than mounting them. The comment here
  * used to say T11 mounts the pills, which would have had T11 looking for dead code (R2-002,
  * review-7d19dd5a04bc5790). One component, two layouts, one `onPick`: a chip never has a code path of its own.
  */
@@ -24,16 +25,16 @@ export function Chips({
 }) {
   if (variant === "pills") {
     return (
-      <div className="no-scrollbar flex gap-xs overflow-x-auto">
+      <div role="group" aria-label={copy.chipsLabel} className="no-scrollbar flex gap-xs overflow-x-auto">
         {CHIP_IDS.map((chip) => (
           <button
             key={chip}
             type="button"
             disabled={disabled}
             onClick={() => onPick(chip)}
-            className="flex shrink-0 items-center gap-xs rounded-pill border border-border bg-surface px-md py-xs text-button text-ink disabled:opacity-40"
+            className="flex shrink-0 items-center gap-xs rounded-pill border border-border bg-surface px-sm py-xxs text-caption whitespace-nowrap text-ink transition-colors hover:border-accent disabled:opacity-40"
           >
-            <ChipIcon chip={chip} className="size-4 text-accent" />
+            <ChipIcon chip={chip} className="size-3.5 text-accent" />
             {copy.chips[chip].label}
           </button>
         ))}

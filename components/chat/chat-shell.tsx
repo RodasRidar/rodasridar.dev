@@ -4,7 +4,8 @@
  * The one client component of the screen (S14): it owns `{ messages, status }`, and shows the home state
  * while there are no messages and the thread after the first one.
  *
- * T11's seam is `thread.tsx` and `blocks.tsx`. This file only wires: a chip and typed text both end in the
+ * T11's seam is `thread.tsx` and `blocks.tsx`; the dock lives here because it is layout, not content. This
+ * file only wires: a chip and typed text both end in the
  * one `submit` of `submit.ts`, which builds the request with `buildChatRequest`, so S6's "same pipeline" is
  * true by construction and not by convention.
  *
@@ -64,12 +65,27 @@ export function ChatShell({ locale }: { locale: ChatLocale }) {
   }
 
   return (
-    <main className="flex flex-1 flex-col items-center gap-lg px-md py-xl">
-      <Thread copy={copy} messages={state.messages} status={state.status} limit={state.limit} />
-      <div className="mt-auto flex w-full max-w-3xl flex-col gap-sm">
-        <Chips copy={copy} variant="pills" disabled={busy} onPick={onPickChip} />
-        <ChatInput copy={copy} disabled={busy} onSubmit={onSubmitText} />
-        <CounterLabel copy={copy} counter={state.counter} />
+    <main className="flex flex-1 flex-col items-center">
+      <div className="flex w-full flex-1 flex-col items-center px-md pt-xl pb-lg">
+        <Thread
+          copy={copy}
+          messages={state.messages}
+          status={state.status}
+          limit={state.limit}
+          partialText={state.partialText}
+          pendingSources={state.pendingSources}
+        />
+      </div>
+      {/* The dock (S6, S14). Sticky so the input stays under the thumb however long the thread grows, and
+          opaque (`bg-background`) so an answer scrolling beneath it never shows through the pills. The five
+          chips, the input and the counter are one unit: a visitor mid-conversation can ask another question,
+          or see how many messages are left, without scrolling back. */}
+      <div className="sticky bottom-0 z-10 w-full border-t border-border bg-background px-md pt-sm pb-md">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-xs">
+          <Chips copy={copy} variant="pills" disabled={busy} onPick={onPickChip} />
+          <ChatInput copy={copy} disabled={busy} onSubmit={onSubmitText} />
+          <CounterLabel copy={copy} counter={state.counter} />
+        </div>
       </div>
     </main>
   );
