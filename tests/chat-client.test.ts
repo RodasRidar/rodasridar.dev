@@ -258,3 +258,40 @@ describe("fetchCounter", () => {
     expect(await fetchCounter((async () => { throw new TypeError("offline"); }) as typeof fetch)).toBeNull();
   });
 });
+
+/**
+ * R3-001, from the four-lens review of `review-7d19dd5a04bc5790` (readability/reliability, introduced).
+ * The client re-validated `data.blocks` and dropped the server's own `degraded` flag. A degraded answer IS
+ * a valid single text block by construction, so re-parsing it reports clean and the UI recorded a fallback
+ * as a real answer. Re-validation cannot recover the flag; only the server knows it degraded.
+ */
+describe("the server's degraded flag survives the client's re-validation (R3-001)", () => {
+  const doneEvent = async (payload: unknown) => {
+    const events: ChatClientEvent[] = [];
+    await readChatResponse(sse([CHAT_EVENTS.done, payload]), (event) => events.push(event));
+    const done = events.find((event) => event.type === "done");
+    if (done?.type !== "done") throw new Error(`no done event: ${JSON.stringify(events)}`);
+    return done.answer;
+  };
+
+  it("keeps degraded true when the server says so, even though the blocks are valid", async () => {
+    const answer = await doneEvent({ blocks: goodBlocks, degraded: true, reason: "blocks.0: invalid_type" });
+    expect(answer.degraded).toBe(true);
+    expect(answer.blocks).toEqual(goodBlocks);
+  });
+
+  it("carries the server's reason, which is the only place it exists", async () => {
+    const answer = await doneEvent({ blocks: goodBlocks, degraded: true, reason: "blocks.0: invalid_type" });
+    expect(answer.reason).toBe("blocks.0: invalid_type");
+  });
+
+  it("still reports clean when the server did not degrade", async () => {
+    expect((await doneEvent({ blocks: goodBlocks, degraded: false })).degraded).toBe(false);
+    expect((await doneEvent({ blocks: goodBlocks })).degraded).toBe(false);
+  });
+
+  it("still degrades on its own when the blocks are invalid, whatever the server claims", async () => {
+    const answer = await doneEvent({ blocks: [{ type: "text" }], degraded: false });
+    expect(answer.degraded).toBe(true);
+  });
+});

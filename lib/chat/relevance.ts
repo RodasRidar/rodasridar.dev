@@ -12,7 +12,8 @@
  * That reasoning is unaffected by anything below and is why the decision is made on the first result.
  *
  * What the top-1 distance does and does NOT separate
- * It separates questions the corpus can answer (0.46-0.67, both languages) from an off-topic one (0.83-0.94).
+ * It separates questions the corpus can answer (0.3446-0.6589 for the committed chip prompts, both
+ * languages, measured 2026-12-08) from an off-topic one (0.83-0.94).
  * It does NOT separate every input a visitor can send. L18's "0.53-0.63 against 0.89-0.94" described two
  * topics, not the full input set. A bare greeting lands in the boundary zone and gets a different verdict by
  * language ("hi" admitted, "hola" refused), and the S6 Contact chip's verdict depends entirely on how the

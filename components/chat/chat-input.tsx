@@ -5,6 +5,7 @@
  * collects a string: it knows nothing about requests.
  */
 import { useState, type FormEvent } from "react";
+import { MESSAGE_MAX_LENGTH } from "../../lib/chat/request.ts";
 import type { ScreenCopy } from "./copy.ts";
 
 export function ChatInput({
@@ -38,7 +39,7 @@ export function ChatInput({
         id="chat-message"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        maxLength={2000}
+        maxLength={MESSAGE_MAX_LENGTH}
         placeholder={copy.inputPlaceholder}
         autoComplete="off"
         className="min-w-0 flex-1 bg-transparent text-body text-ink placeholder:text-muted focus:outline-none"

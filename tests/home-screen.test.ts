@@ -123,9 +123,16 @@ describe("the screen's source", () => {
     expect(blocks).not.toMatch(/\bdefault:/);
   });
 
-  it("routes the chip and typed text into one submit (S6: not a separate code path)", () => {
+  /**
+   * S6's "not a separate code path", asserted over the WHOLE screen rather than one file. It used to read
+   * `chat-shell.tsx` alone and count one `buildChatRequest(` there; moving the lifecycle into `submit.ts`
+   * for R3-002 broke it, and the fix is not to point it at the new file — a per-file count would pass again
+   * while a second builder appeared next door. One call in all of `components/` is the real claim.
+   */
+  it("routes the chip and typed text into one builder (S6: not a separate code path)", () => {
+    const calls = files("components").flatMap((f) => readFileSync(f, "utf8").match(/buildChatRequest\(/g) ?? []);
+    expect(calls).toHaveLength(1);
     const shell = readFileSync("components/chat/chat-shell.tsx", "utf8");
-    expect(shell.match(/buildChatRequest\(/g)).toHaveLength(1);
     expect(shell).toMatch(/kind: "chip"/);
     expect(shell).toMatch(/kind: "text"/);
   });
@@ -147,5 +154,50 @@ describe("copy", () => {
 
   it("renders the counter in the design's wording", () => {
     expect(SCREEN_COPY.en.counter(10, 10)).toBe("10 / 10 messages used for this IP");
+  });
+});
+
+/**
+ * R4-001, from the four-lens review of `review-7d19dd5a04bc5790` (resilience, introduced).
+ * The shell fires `GET /api/chat/limit` on mount and a submit independently produces a `sources` event
+ * carrying a fresher counter. Nothing ordered the two: a slow peek landing after the event replaced
+ * `used: 1` with the pre-admit `used: 0`, so the footer showed one message fewer than the server was
+ * enforcing. A peek reading is never newer than a stream reading, so it may FILL an empty counter and
+ * never overwrite one the stream has set.
+ */
+describe("a late peek cannot overwrite a counter the stream reported (R4-001)", () => {
+  const sources = (counter: { limit: number; used: number; remaining: number }): ShellAction => ({
+    type: "event",
+    id: "a",
+    event: { type: "sources", ids: [], model: "m", counter },
+  });
+
+  it("fills an empty counter from the peek, which is what the home footer is for", () => {
+    const state = shellReducer(initialShellState, { type: "counter", counter: { limit: 10, used: 3, remaining: 7 } });
+    expect(state.counter).toEqual({ limit: 10, used: 3, remaining: 7 });
+  });
+
+  it("ignores a peek that arrives after the stream has reported", () => {
+    const streamed = shellReducer(initialShellState, sources({ limit: 10, used: 1, remaining: 9 }));
+    expect(streamed.counter).toEqual({ limit: 10, used: 1, remaining: 9 });
+    const late = shellReducer(streamed, { type: "counter", counter: { limit: 10, used: 0, remaining: 10 } });
+    expect(late.counter).toEqual({ limit: 10, used: 1, remaining: 9 });
+  });
+
+  it("ignores a peek after the 429 counter too, which is the one that matters most", () => {
+    const spent = shellReducer(initialShellState, {
+      type: "event",
+      id: "a",
+      event: { type: "limit", limit: { limit: 10, used: 10, remaining: 0, resetAt: 1, retryAfterSeconds: 2 } },
+    });
+    expect(spent.counter).toEqual({ limit: 10, used: 10, remaining: 0 });
+    const late = shellReducer(spent, { type: "counter", counter: { limit: 10, used: 4, remaining: 6 } });
+    expect(late.counter).toEqual({ limit: 10, used: 10, remaining: 0 });
+  });
+
+  it("lets the stream keep updating itself after the first reading", () => {
+    const first = shellReducer(initialShellState, sources({ limit: 10, used: 1, remaining: 9 }));
+    const second = shellReducer(first, sources({ limit: 10, used: 2, remaining: 8 }));
+    expect(second.counter).toEqual({ limit: 10, used: 2, remaining: 8 });
   });
 });
