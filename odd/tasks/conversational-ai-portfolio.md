@@ -182,7 +182,7 @@ Note carried forward: the three FAQ questions for voice cloning have not been ch
 | T7 | S1, S4, S13 | inline | done | Commits `2f49a07`, `0368c9e`, `6c3b9b7`: `POST /api/chat`, injectable pipeline in `lib/chat/handler.ts`, explicit SSE protocol, three-model routing through `@ai-sdk/openai-compatible`. 47 pure tests RED then GREEN (231 total). Reviewed, four lenses, lineage `review-53d0d366ac3e6337`, approved with 15 advisories; 9 fixed in `6c3b9b7`. `Risk: items 2, 3, 5`. **Not deployable publicly until T9** — see L20 |
 | T8 | S8 | delegated: 3 parallel writers (Sonnet), inline seam | done | Commits `261562f`, `ca786a5`. Three layers: refusal rules in the prompt, a top-1 relevance floor (0.76), a deterministic denylist over generated output scanned on every partial. 345 tests; build, lint, corpus:lint pass. Independent verifier (item 2) found the diagnosing layer stricter than the deciding one; fixed and pinned. Floor re-measured live against the five S6 chips: the Contact chip and a bare greeting are NOT corpus questions and must be routed by T10. Reviewed, four lenses, lineage `review-e57b757e9a9e36ca`, approved with 11 advisories, 6 fixed in `e78decc` (see L22). `Risk: item 2 (guards)` |
 | T9 | S7, S15 | delegated: 2 parallel writers (Sonnet), inline seam and store | done | Commits `d90a2e5`, `006de2f`, `017f11b`, `558b2de` (Neon store, migration 0002), plus `150b7bc` `a8fa13b` `f586e97` `87598be` (L23-L27). 535 tests including 20 live; build, lint, corpus:lint, tsc pass. Independent verifier (item 2) found the limit was never tested; fixed and pinned (L24). S7 moved from Upstash to Neon on the owner's decision (L25), atomicity measured with 25 concurrent requests. Reviewed, four lenses, lineage `review-80f402c5f0607df0`, approved with no findings, `authority: burned` (L27). Firewall rule `rule_chat_burst_2zARXa` published and live (L28). The UI halves of S7 (footer and dock counter, limit card) belong to T10 and T11. `Risk: item 1 (adds a table), item 2 (guards), item 5 (botid dependency, firewall config)` |
-| T10 | S5, S6, S7, S14 | delegated: 1 writer (Sonnet), seam and re-measurement inline | done | Commits `fabc590` (routing, the high-risk unit, alone so review can take it) and `5f1fa2e` (home screen, SSE client, counter endpoint). 703 tests across 23 files; build, lint, corpus:lint, tsc pass and `/` builds static. The writer's 10 mutations all went red (L30). Parent spot check re-measured the chip prompts live and overturned the premise the brief was written on: the committed Contact prompt is ACCEPTED by the floor, not refused (L30), so the fixtures, three module comments and two test comments were corrected and each prompt is now pinned to its literal. S6's chat-dock pills and S7's dock counter stay on T11. `Risk: item 2 (guard order), item 3 (greeting no longer reaches the model)` |
+| T10 | S5, S6, S7, S14 | delegated: 1 writer (Sonnet), seam and re-measurement inline | done | Commits `fabc590` (routing, the high-risk unit, alone so review can take it), `5f1fa2e` (home screen, SSE client, counter endpoint) and `fbd2c62` (the review's advisories, L31). 719 tests across 24 files; build, lint, corpus:lint, tsc pass and `/` builds static. The writer's 10 mutations all went red (L30). Parent spot check re-measured the chip prompts live and overturned the premise the brief was written on: the committed Contact prompt is ACCEPTED by the floor, not refused (L30), so the fixtures, three module comments and two test comments were corrected and each prompt is now pinned to its literal. S6's chat-dock pills and S7's dock counter are MOUNTED here, unstyled-but-tokened; T11 restyles them (an earlier version of this row said they stayed on T11, which review finding R2-002 showed was false). `Risk: item 2 (guard order), item 3 (greeting no longer reaches the model)` |
 | T11 | S5, S6, S14 | inline | pending | Chat screen: thread, structured blocks, sticky dock |
 | T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
 | T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
@@ -1278,3 +1278,65 @@ directories outside the worktree were removed.
 **Next:** T11 (chat screen, S5/S6/S14). Two things to settle first, both the owner's: the four RAG chips
 should be re-measured once the corpus seed is filled in, and the two-axis reading of the interaction levels
 is still unconfirmed.
+
+### L31 — The four-lens review of T10, approved, and the three real defects it found (2026-12-08)
+
+Consent granted by the owner. Lineage `review-7d19dd5a04bc5790`, candidate 26 files and 2399 lines across
+`fabc590`, `5f1fa2e` and `d288cfb`. Four lenses chosen because the change touched guards (risk), the
+behaviour when the store is down (resilience), modules T11 consumes (readability) and logic tests should pin
+(reliability). Native tier said **medium**; what made `review_due` true was the item 2 I escalated myself for
+the guard reorder. **State `approved`, acknowledged exactly, `authority: burned`.**
+
+**I predicted this review would find nothing and I was wrong.** In T9 the review came back clean and the
+honest note was that both defects had been found before it ran. Here it approved the change and still raised
+seven non-blocking findings, and three were real defects my verification missed. Recorded plainly, because
+the T9 note would otherwise read as a general claim about reviews rather than a report on that one.
+
+The risk lens returned ZERO findings, with evidence confirming the L29 order decision line by line: bots and
+unkeyable clients are still refused first; the routed matcher accepts only an exact normalized match so
+crafted input cannot reach retrieval or the model unmetered; the counter endpoint returns only the caller's
+own bucket with `no-store` and consumes no quota.
+
+The three real defects, each fixed in `fbd2c62` with RED observed first and a mutation proving the fix:
+
+- **R3-001 (reliability, introduced).** The client rebuilt the answer with `parseAnswer` over `data.blocks`
+  and dropped the server's own `degraded` flag. The subtle part is why that cannot be caught by
+  re-validating: a degraded answer IS a valid single text block by construction, so re-parsing one reports
+  CLEAN. The UI therefore recorded a fallback as a real answer, and `reason` was lost entirely. Degrading is
+  now one-way — either side saying so makes it so. Mutation: dropping the flag again fails 2 tests.
+- **R4-001 (resilience, introduced).** A race nobody ordered. The shell fires `GET /api/chat/limit` on mount
+  and a submit independently yields a `sources` event with a fresher counter; a slow peek landing after it
+  replaced `used: 1` with the pre-admit `used: 0`, so the footer showed one message FEWER than the server
+  was enforcing — the exact opposite of why L29 added that endpoint. Aborting the mount fetch on submit does
+  not fix it, because the response can already have resolved, which is why the fix is in the reducer: a peek
+  may fill an empty counter and never overwrite one the stream set. Mutation: 2 tests.
+- **R3-002 (reliability, suggestion).** The request lifecycle had no test at any level, and the reason was
+  structural: it lived inside `ChatShell`, and this project's test environment is deliberately `node` with
+  no renderer. The reviewer was right that adding a renderer is not the answer. Moved to
+  `components/chat/submit.ts` — a lifecycle is not rendering — which then made a real hole provable:
+  `sendChat` never rejects, so a return with no event left `status` on `streaming` forever, a cursor with
+  nobody writing behind it and no way out but a reload. An abort is the one case where silence is correct.
+  Mutation: 1 test.
+
+The other four were drift, and two of them were mine:
+
+- **R2-004** caught the summary line in `relevance.ts` still carrying the superseded 0.46-0.67 range,
+  directly above the table I had just re-measured, after L30 claimed the stale range was "corrected
+  everywhere". It was not. Corrected.
+- **R2-002** caught this very document: the T10 row said the dock pills and dock counter "stay on T11" while
+  `chat-shell.tsx` already mounts both. T11 restyles them; it does not mount them. The row is corrected
+  above, and the comments in `chips.tsx` and `counter.tsx` with it.
+- **R2-001** renamed the message-id sequence, which shared the name `counter` with the visitor's rate-limit
+  counter inside one function.
+- **R2-003** tied the textarea's cap to the server's: `MESSAGE_MAX_LENGTH` is now exported from
+  `request.ts` and imported by `chat-input.tsx`, instead of a bare `2000` in each.
+
+One existing test was rewritten rather than repointed. `the screen's source` counted one `buildChatRequest(`
+in `chat-shell.tsx`; moving the lifecycle broke it, and pointing it at `submit.ts` would have passed again
+while a second builder appeared next door. It now counts one call across all of `components/`, which is
+S6's actual claim.
+
+Final checks: 719 tests across 24 files, `pnpm lint`, `pnpm build` (`/` static), `npx tsc --noEmit` and
+`pnpm corpus:lint` all clean.
+
+**Next:** T11 (chat screen, S5/S6/S14), which restyles the dock pills and counter this task mounted.
