@@ -295,3 +295,54 @@ describe("the server's degraded flag survives the client's re-validation (R3-001
     expect(answer.degraded).toBe(true);
   });
 });
+
+/**
+ * T11 / S5: the level arrives on `done` and the client only READS it. It never derives one, because the
+ * shapes collide (a contact card is scripted from the router and structured from the model) and a consumer
+ * cannot recover what only the producer knew (R3-001).
+ */
+describe("the interaction level on done (T11, S5)", () => {
+  const doneWith = (payload: Record<string, unknown>) => collect(sse([CHAT_EVENTS.done, payload]));
+  const doneEvent = (events: ChatClientEvent[]) => events.find((e) => e.type === "done") as Extract<ChatClientEvent, { type: "done" }>;
+
+  it.each(["scripted", "structured", "free"])("carries a valid %s level through", async (level) => {
+    expect(doneEvent(await doneWith({ blocks: goodBlocks, degraded: false, level })).level).toBe(level);
+  });
+
+  // Same blocks, three payloads: the output follows the payload and never the block types.
+  it("never infers a level from the blocks", async () => {
+    const contact = [{ type: "contact_card", note: "Write to me." }];
+    expect(doneEvent(await doneWith({ blocks: contact, degraded: false })).level).toBeUndefined();
+    expect(doneEvent(await doneWith({ blocks: contact, degraded: false, level: "scripted" })).level).toBe("scripted");
+    expect(doneEvent(await doneWith({ blocks: contact, degraded: false, level: "structured" })).level).toBe("structured");
+    expect(doneEvent(await doneWith({ blocks: goodBlocks, degraded: false })).level).toBeUndefined();
+  });
+
+  it.each(["rag", "Scripted", "", 3, null, {}, ["free"]])("treats %j as no level, not as a crash", async (level) => {
+    const event = doneEvent(await doneWith({ blocks: goodBlocks, degraded: false, level }));
+    expect(event.type).toBe("done");
+    expect(event).not.toHaveProperty("level");
+  });
+
+  it("drops a level from a degraded answer, whichever side noticed the degradation", async () => {
+    const serverSaid = doneEvent(await doneWith({ blocks: goodBlocks, degraded: true, level: "free" }));
+    expect(serverSaid.answer.degraded).toBe(true);
+    expect(serverSaid).not.toHaveProperty("level");
+    const clientSaw = doneEvent(await doneWith({ blocks: [{ type: "project_cards", projects: [] }], degraded: false, level: "structured" }));
+    expect(clientSaw.answer.degraded).toBe(true);
+    expect(clientSaw).not.toHaveProperty("level");
+  });
+
+  // Through the real handler and the real reader together, so the wire format is one thing, not two.
+  it("round-trips the router's level from the real handler", async () => {
+    const handler = createChatHandler({
+      retrieveChunks: async () => [],
+      languageModel: () => { throw new Error("must not be called"); },
+      checkBot: async () => ({ isBot: false }),
+      rateLimitKey: () => "203.0.113.9",
+      rateLimit: createRateLimiter({ store: createMemoryStore() }),
+    });
+    const response = await handler(new Request("https://x/api/chat", { method: "POST", body: JSON.stringify(buildChatRequest({ kind: "chip", chip: "contact" }, { locale: "en" })) }));
+    expect(doneEvent(await collect(response)).level).toBe("scripted");
+  });
+});
