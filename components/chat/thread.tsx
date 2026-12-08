@@ -1,50 +1,74 @@
 /**
- * The thread (S14's second state). A MINIMAL stand-in: T11 replaces this file with the real thread styling,
- * the dock, and the structured blocks. The seam is the props: `messages`, `status` and the limit facts are
- * everything it needs, and `shell-state.ts` already produces them.
+ * The thread (S14's second state): the user's messages, the assistant's answers with their level label,
+ * attribution and structured blocks, the answer being written, and the three ways a turn can fail to
+ * produce one.
  *
- * The S7 limit state exists and is reachable here as plain token-styled text. Its booking CTA is T13's, and
- * its card is T11's.
+ * What it reads is what `shell-state.ts` already produces: it derives nothing. In particular the level label
+ * comes from the message's `level`, which the server decided; a thread that looked at `block.type` would
+ * call the off-topic refusal "off-script RAG" (level.ts).
+ *
+ * Failure states stay three different screens, because they have three different causes: `limit` is the
+ * visitor using their messages as intended (a card), `unavailable` is the site being broken (a 503 from the
+ * store), and `error` is one answer that failed.
  */
 import type { LimitState } from "../../lib/chat/client.ts";
 import { BlockList } from "./blocks.tsx";
 import type { ScreenCopy } from "./copy.ts";
+import { LevelLabel } from "./level-label.tsx";
+import { LimitCard } from "./limit-card.tsx";
 import type { ChatMessage, ChatStatus } from "./shell-state.ts";
+import { SourcesBadge } from "./sources-badge.tsx";
+
+/** The blinking cursor of S4. Decorative: the `thinking` text carries the meaning for a screen reader. */
+function Cursor() {
+  return <span aria-hidden className="animate-blink-cursor text-accent">|</span>;
+}
 
 export function Thread({
   copy,
   messages,
   status,
   limit,
+  partialText,
+  pendingSources,
 }: {
   copy: ScreenCopy;
   messages: ChatMessage[];
   status: ChatStatus;
   limit: LimitState | null;
+  partialText: string | undefined;
+  pendingSources: string[];
 }) {
   return (
-    <div className="flex w-full max-w-3xl flex-col gap-md" aria-live="polite">
+    <div className="flex w-full max-w-3xl flex-col gap-lg" aria-live="polite">
       {messages.map((message) =>
         message.role === "user" ? (
-          <p key={message.id} className="self-end rounded-lg bg-user-bubble px-md py-sm text-body text-white">
+          <p
+            key={message.id}
+            className="max-w-xl self-end rounded-lg bg-user-bubble px-md py-sm text-body whitespace-pre-wrap text-white"
+          >
             {message.text}
           </p>
         ) : (
-          <BlockList key={message.id} blocks={message.blocks} />
+          <article key={message.id} className="flex flex-col gap-sm">
+            {!message.degraded && message.level && <LevelLabel copy={copy} level={message.level} />}
+            <BlockList blocks={message.blocks} copy={copy} />
+            {message.degraded && <p className="text-caption text-muted">{copy.degradedNotice}</p>}
+            <SourcesBadge copy={copy} ids={message.sources} />
+          </article>
         ),
       )}
       {status === "streaming" && (
-        <p className="text-body text-muted">
-          {copy.thinking}
-          <span className="animate-blink-cursor">|</span>
-        </p>
+        <article className="flex flex-col gap-sm">
+          <p className="text-body whitespace-pre-wrap text-ink">
+            {partialText}
+            <Cursor />
+            {partialText === undefined && <span className="sr-only">{copy.thinking}</span>}
+          </p>
+          <SourcesBadge copy={copy} ids={pendingSources} />
+        </article>
       )}
-      {status === "limit" && limit !== null && (
-        <section data-testid="limit-state" className="rounded-lg border border-border bg-surface p-md">
-          <h2 className="text-card-heading text-ink">{copy.limitTitle}</h2>
-          <p className="text-body text-muted">{copy.limitBody}</p>
-        </section>
-      )}
+      {status === "limit" && limit !== null && <LimitCard copy={copy} limit={limit} />}
       {status === "unavailable" && <p className="text-body text-error">{copy.unavailable}</p>}
       {status === "error" && <p className="text-body text-error">{copy.error}</p>}
     </div>

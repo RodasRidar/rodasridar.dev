@@ -765,7 +765,12 @@ describe("locally routed input (T10)", () => {
     const events = await readEvents(response);
     expect(events.map((e) => e.event)).toEqual([CHAT_EVENTS.sources, CHAT_EVENTS.done]);
     expect(events[0]!.data).toEqual({ ids: [], model: DEFAULT_CHAT_MODEL_ID });
-    expect(events[1]!.data).toEqual({ blocks: [{ type: "contact_card", note: expect.any(String) }], degraded: false });
+    expect(events[1]!.data).toEqual({
+      blocks: [{ type: "contact_card", note: expect.any(String) }],
+      degraded: false,
+      // T11: provenance travels on `done`. The router answered, so the level is scripted.
+      level: "scripted",
+    });
   });
 
   // The window was not consulted, so the counter is not invented. Documented in handler.ts.
@@ -817,5 +822,69 @@ describe("locally routed input (T10)", () => {
     const events = await readEvents(await createChatHandler(deps())(post({ message: CONTACT })));
     const done = events[1]!.data as { blocks: unknown };
     expect(parseAnswer({ blocks: done.blocks }).degraded).toBe(false);
+  });
+});
+
+/**
+ * T11 / S5: the interaction level is decided here, on `done`, and the browser only reads it. Each test
+ * drives the REAL handler through its REAL seam (retrieval, relevance floor, router, guard) with a scripted
+ * model, and reads the level off the wire. A test of `level.ts` alone would stay green with a `done` that
+ * forgot to call it.
+ */
+describe("the interaction level on done (T11, S5)", () => {
+  const structuredJson = JSON.stringify({
+    blocks: [{ type: "skills_grid", groups: [{ title: "Backend", skills: ["Node.js"] }] }],
+  });
+  const stream = (json: string) => () => mockModel(json.match(/.{1,16}/g)!);
+  const doneOf = async (message: string, overrides: Partial<ChatHandlerDeps> = {}, locale?: string) =>
+    (await readEvents(await createChatHandler(deps(overrides))(post({ message, ...(locale ? { locale } : {}) }))))
+      .find((e) => e.event === "done")!.data;
+  const offTopic = () => [{ ...chunk("4castly#_intro", "x"), distance: 0.9367, similarity: 0.0633 }];
+
+  it("labels the routed Contact answer scripted", async () => {
+    expect((await doneOf(CHIP_PROMPTS.en.contact)).level).toBe("scripted");
+  });
+
+  it("labels the routed greeting scripted", async () => {
+    expect((await doneOf("hello")).level).toBe("scripted");
+  });
+
+  it("labels the deterministic off-topic refusal scripted, never free", async () => {
+    const done = await doneOf("what is the best barbecue in Lima?", { retrieveChunks: async () => offTopic() });
+    expect(done.level).toBe("scripted");
+  });
+
+  it("labels a model answer carrying a non-text block structured", async () => {
+    expect((await doneOf("What does he work with?", { languageModel: stream(structuredJson) })).level).toBe("structured");
+  });
+
+  it("labels a model answer carrying only text free", async () => {
+    expect((await doneOf("What does he build?")).level).toBe("free");
+  });
+
+  // The shapes collide, which is the whole reason the server decides: a model-authored contact card is
+  // structured, the router's is scripted.
+  it("labels a MODEL contact card structured while the router's is scripted", async () => {
+    const modelContact = JSON.stringify({ blocks: [{ type: "contact_card", note: "Write to me." }] });
+    expect((await doneOf("How do I hire him?", { languageModel: stream(modelContact) })).level).toBe("structured");
+    expect((await doneOf(CHIP_PROMPTS.en.contact)).level).toBe("scripted");
+  });
+
+  it("gives a degraded answer NO level, so the UI shows the notice and no label", async () => {
+    const done = await doneOf("What does he build?", { languageModel: () => mockModel(["I am not JSON."]) });
+    expect(done.degraded).toBe(true);
+    expect(done).not.toHaveProperty("level");
+  });
+
+  // The guard swaps the model's words for a fixed refusal; calling that free RAG would credit the model.
+  it("labels a guard-blocked answer scripted: the visitor reads the server's sentence, not the model's", async () => {
+    const leaky = JSON.stringify({ blocks: [{ type: "text", text: "His salary is confidential." }] });
+    const done = await doneOf("What does he build?", { languageModel: stream(leaky) });
+    expect(done.level).toBe("scripted");
+  });
+
+  it("emits the level on done and on no other event", async () => {
+    const events = await readEvents(await createChatHandler(deps())(post({ message: "What does he build?" })));
+    for (const e of events) if (e.event !== "done") expect(e.data, e.event).not.toHaveProperty("level");
   });
 });

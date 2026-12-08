@@ -41,6 +41,7 @@
  */
 import { Output, streamText, type LanguageModel } from "ai";
 import { guardAnswer, scanPartial } from "./guard.ts";
+import { doneData } from "./level.ts";
 import { buildPrompt } from "./prompt.ts";
 import { assessRelevance, offTopicAnswer } from "./relevance.ts";
 import { parseChatRequest } from "./request.ts";
@@ -148,7 +149,11 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       // report. The client treats a missing counter as "no new information", never as zero.
       return new Response(
         encodeSseEvent(CHAT_EVENTS.sources, { ids: [], model: modelId }) +
-          encodeSseEvent(CHAT_EVENTS.done, { blocks: routed.answer.blocks, degraded: false }),
+          encodeSseEvent(
+          CHAT_EVENTS.done,
+          // Scripted by provenance: the router answered, no model was called (level.ts).
+          doneData({ origin: "scripted", blocks: routed.answer.blocks, degraded: false }),
+        ),
         { status: 200, headers: SSE_HEADERS },
       );
     }
@@ -198,7 +203,8 @@ export function createChatHandler(deps: ChatHandlerDeps) {
             console.info(`[chat] off topic, top-1 distance ${relevance.topDistance ?? "none"}`);
             send(CHAT_EVENTS.sources, { ids: [], model: modelId, ...counter });
             // Skips generation, not the embedding: retrieval already paid for that one. T9 guards the spend.
-            send(CHAT_EVENTS.done, { blocks: offTopicAnswer(locale).blocks, degraded: false });
+            // Scripted, not free: a refusal is the server's sentence, and no model wrote it (level.ts).
+            send(CHAT_EVENTS.done, doneData({ origin: "scripted", blocks: offTopicAnswer(locale).blocks, degraded: false }));
             return;
           }
           send(CHAT_EVENTS.sources, { ids: attributionIds(results), model: modelId, ...counter });
@@ -257,7 +263,9 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           }
           // `done` carries the final answer by contract (T7), so a client that rendered partials replaces
           // them here. Sent exactly once on every path.
-          send(CHAT_EVENTS.done, { blocks: answer.blocks, degraded: answer.degraded });
+          // The level is decided here and nowhere else: it is not known at `sources` (generation has not run) and
+          // the client cannot recover it from the blocks (level.ts). A degraded answer carries none.
+          send(CHAT_EVENTS.done, doneData({ origin: "model", blocks: answer.blocks, degraded: answer.degraded, blocked: answer.blocked }));
         } catch (error) {
           if (clientGone || request.signal.aborted || upstream.signal.aborted) {
             // Ordinary navigation. Logging it as a failure would bury real provider and database errors in

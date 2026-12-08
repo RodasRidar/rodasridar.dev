@@ -9,7 +9,7 @@ import type { ScreenCopy } from "./copy.ts";
 
 export function CounterLabel({ copy, counter }: { copy: ScreenCopy; counter: Counter | null }) {
   return (
-    <p className="text-mono-label text-muted" aria-live="polite">
+    <p className="text-center text-mono-label text-muted" aria-live="polite">
       {counter === null ? copy.counterUnknown : copy.counter(counter.used, counter.limit)}
     </p>
   );
