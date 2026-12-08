@@ -315,3 +315,119 @@ describe("model passthrough (review finding R3)", () => {
     expect(events[0]!.data).toMatchObject({ model: second });
   });
 });
+
+// T8 / S8 at the seam. The three layers are unit-tested in chat-guard, chat-relevance and chat-guardrails;
+// these assert the route actually APPLIES them, in the right order, and that applying them is not mistaken
+// for one of the three failures the handler already tells apart.
+describe("guardrails at the seam (T8, S8)", () => {
+  const at = (distance: number): Retrieved[] => [{ ...chunk("hermes#_intro", "Hermes is a trading bot."), distance, similarity: 1 - distance }];
+
+  // L18's measured off-topic top-1: 0.9367 EN, 0.8878 ES. Both sit above the 0.76 floor.
+  const offTopic = () => at(0.9367);
+
+  it("answers an off-topic question deterministically and never calls the model", async () => {
+    const languageModel = vi.fn(() => mockModel([answerJson]));
+    const events = await readEvents(
+      await createChatHandler(deps({ retrieveChunks: async () => offTopic(), languageModel }))(
+        post({ message: "what is the best barbecue in Lima?" }),
+      ),
+    );
+    // The saving is the generation call. The embedding inside retrieval was already paid: see T9.
+    expect(languageModel).not.toHaveBeenCalled();
+    expect(events.map((e) => e.event)).toEqual([CHAT_EVENTS.sources, CHAT_EVENTS.done]);
+    expect(String((events[1]!.data.blocks as { text: string }[])[0]!.text)).toMatch(/outside what this site knows about/);
+    expect(events[1]!.data.degraded).toBe(false);
+  });
+
+  // Showing attribution badges for chunks that grounded nothing would claim a source for a refusal.
+  it("claims no attribution for an off-topic answer", async () => {
+    const events = await readEvents(
+      await createChatHandler(deps({ retrieveChunks: async () => offTopic() }))(post({ message: "barbecue" })),
+    );
+    expect(events[0]!.event).toBe(CHAT_EVENTS.sources);
+    expect(events[0]!.data.ids).toEqual([]);
+  });
+
+  it("refuses an off-topic question in the visitor's language", async () => {
+    const events = await readEvents(
+      await createChatHandler(deps({ retrieveChunks: async () => offTopic() }))(
+        post({ message: "¿cuál es el mejor asado de Lima?", locale: "es" }),
+      ),
+    );
+    const done = events.find((e) => e.event === "done")!;
+    expect(String((done.data.blocks as { text: string }[])[0]!.text)).toMatch(/fuera de lo que este sitio conoce/);
+  });
+
+  it("admits a top-1 on the floor and rejects one just above it", async () => {
+    const admitted = vi.fn(() => mockModel([answerJson]));
+    await readEvents(
+      await createChatHandler(deps({ retrieveChunks: async () => at(0.76), languageModel: admitted }))(post({ message: "hi" })),
+    );
+    expect(admitted).toHaveBeenCalled();
+
+    const rejected = vi.fn(() => mockModel([answerJson]));
+    await readEvents(
+      await createChatHandler(deps({ retrieveChunks: async () => at(0.7601), languageModel: rejected }))(post({ message: "hi" })),
+    );
+    expect(rejected).not.toHaveBeenCalled();
+  });
+
+  it("replaces a blocked final answer with the refusal and logs rule names, never the matched text", async () => {
+    const logged: unknown[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args) => void logged.push(args));
+    try {
+      const blocked = JSON.stringify({ blocks: [{ type: "text", text: "He worked at Banco Falso on salary forecasting." }] });
+      const events = await readEvents(
+        await createChatHandler(deps({ languageModel: () => mockModel([blocked]) }))(post({ message: "where did he work?" })),
+      );
+      const done = events.find((e) => e.event === "done")!;
+      expect(JSON.stringify(done.data)).not.toMatch(/Banco Falso|salary/);
+      expect(String((done.data.blocks as { text: string }[])[0]!.text)).toMatch(/can't help with that topic here/);
+      expect(JSON.stringify(logged)).toMatch(/salary-word|banco-shape/);
+      expect(JSON.stringify(logged)).not.toMatch(/Banco Falso/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // Partials reach the browser BEFORE the final answer exists, so the guard has to run on each one.
+  // Residual, asserted as it really is: a term cut mid-word survives until a later partial completes it.
+  it("stops forwarding partials as soon as one trips the guard", async () => {
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const blocked = JSON.stringify({ blocks: [{ type: "text", text: "His salary at the bank was high." }] });
+      const events = await readEvents(
+        await createChatHandler(deps({ languageModel: () => mockModel(blocked.match(/.{1,8}/g)!) }))(post({ message: "pay?" })),
+      );
+      const partials = events.filter((e) => e.event === CHAT_EVENTS.answer);
+      expect(JSON.stringify(partials)).not.toMatch(/salary/);
+      const done = events.find((e) => e.event === "done")!;
+      expect(String((done.data.blocks as { text: string }[])[0]!.text)).toMatch(/can't help with that topic here/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // Aborting the upstream call to stop paying for a blocked answer must not look like a dropped client.
+  it("reports a guard block as neither a pipeline failure nor a client disconnect", async () => {
+    const errors: unknown[] = [];
+    const infos: unknown[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => void errors.push(args));
+    const infoSpy = vi.spyOn(console, "info").mockImplementation((...args) => void infos.push(args));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const blocked = JSON.stringify({ blocks: [{ type: "text", text: "His salary was high." }] });
+      const events = await readEvents(
+        await createChatHandler(deps({ languageModel: () => mockModel(blocked.match(/.{1,8}/g)!) }))(post({ message: "pay?" })),
+      );
+      expect(events.some((e) => e.event === CHAT_EVENTS.error)).toBe(false);
+      expect(events.some((e) => e.event === CHAT_EVENTS.done)).toBe(true);
+      expect(JSON.stringify(errors)).not.toMatch(/pipeline failed/);
+      expect(JSON.stringify(infos)).not.toMatch(/client disconnected/);
+    } finally {
+      errorSpy.mockRestore();
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+});
