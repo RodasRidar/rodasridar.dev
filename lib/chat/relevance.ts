@@ -89,8 +89,11 @@ export function assessRelevance(results: readonly Retrieved[]): RelevanceAssessm
   return { relevant: top <= RELEVANCE_MAX_TOP_DISTANCE, topDistance: top };
 }
 
-// Copy lives here until T12 moves it into the i18n layer. Free of currency symbols, k-figures and the
-// words the output denylist blocks; a test reads the committed patterns and pins that.
+// Copy lives HERE, beside the decision that emits it, and T12 decided it stays (L34): a shared message
+// bundle would ship this server-side refusal to the browser for nothing, and `Record<ChatLocale, …>` plus
+// the completeness test of `tests/i18n.test.ts` already make a missing locale a compile error. Free of
+// currency symbols, k-figures and the words the output denylist blocks; a test reads the committed
+// patterns and pins that.
 const OFF_TOPIC_COPY: Record<ChatLocale, string> = {
   en: "That question is outside what this site knows about. You can ask me about Richard's projects, his professional experience or his skills.",
   es: "Esa pregunta queda fuera de lo que este sitio conoce. Puedes preguntarme por los proyectos de Richard, su experiencia profesional o sus habilidades.",
