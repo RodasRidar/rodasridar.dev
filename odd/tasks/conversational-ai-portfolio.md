@@ -199,7 +199,10 @@ corrected inline: it said "scripted card" where three of the four scripted paths
 adding an optional field, and both sides of this payload ship in the same deploy. The medium tier's
 writer self-verification plus the parent's four mutations were therefore the whole requirement, and
 `review assess` on the two commits returns `review_due: false` (`under_budget`), so the slice stays open. |
-| T12 | S9 | inline | pending | i18n for UI copy, language switcher, cross-language retrieval |
+| T12 | S9 | delegated: 1 writer (Sonnet), seams decided inline | in progress |
+The locale moves into the URL (`/en`, `/es`), the switcher is two links in the per-locale layout, and
+`<html lang>` finally matches the content. The switcher is the single source of truth for the answer
+language (L34). No generic i18n layer: that promise is withdrawn, with reasons, in L34. |
 | T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
 | T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
 | T15 | S12 | inline | pending | Eval suite + CI wiring |
@@ -1424,3 +1427,58 @@ reason is written beside the field so it is not re-prettified later.
 
 **Next:** T12 (i18n and the language switcher, S9). `OPENROUTER_API_KEY` is still absent from the Vercel
 project environment, so a deploy today answers every chat request with an error.
+
+---
+
+**L34 — T12's seams, decided before the brief (2026-12-08).** Five decisions one writer could not make alone,
+because each of them contradicts something already written in the repository.
+
+**1. The switcher is the single source of truth for the answer language.** The owner was asked today, because
+S9's "the chat answers in the visitor's language" has two readings and they build different things. Chosen:
+the switcher decides, not the language of the typed message. So a visitor on the English page who writes in
+Spanish is answered in English. That cost was named in the question and accepted; the gain is one source of
+truth and a `locale` plumbing that already runs end to end — request schema, `buildPrompt`'s language
+instruction, the routed copy, the off-topic refusal and the screen copy all read the same value.
+
+**2. The locale lives in the URL, as a route, not in a cookie or the `Accept-Language` header.**
+`app/[lang]/layout.tsx` becomes the root layout with `generateStaticParams` for `en` and `es`, and `/`
+redirects to `/en` from `next.config.ts`, which Vercel serves from the routing layer without a function.
+
+The reason is `<html lang>`. Only a ROOT layout renders `<html>`, so a shared root layout cannot vary it per
+route, and the alternatives are both worse than a redirect: reading a cookie or the header is per-request
+data, which makes the page dynamic and throws away the static `/` this project worked for (and
+`cacheComponents: true` rejects `export const dynamic` outright); setting `document.documentElement.lang` on
+the client means the SERVED html says `lang="en"` over Spanish prose, so a crawler and a screen reader both
+read the initial document wrong. That is the defect class of T11's "Scripted card" label (L33), in markup:
+a small false statement, in the one place a machine is obliged to believe it.
+
+**3. There will be no generic i18n layer, and three comments that promise one are withdrawn.**
+`components/chat/copy.ts`, `lib/chat/input.ts` and `lib/chat/route-input.ts` each say the copy moves into an
+i18n layer at T12. The move is cancelled, for three reasons that only showed up once the code existed:
+
+- `CHIP_PROMPTS` in `input.ts` are MEASURED strings. Their module opens with "EDITING A STRING HERE
+  INVALIDATES A MEASUREMENT" and every distance in `tests/chat-relevance.test.ts` is pinned to a literal
+  (L30). Moving them into a message bundle separates the string from the warning that guards it.
+- `route-input.ts` and `relevance.ts` copy runs on the server. A shared bundle ships the refusal sentences
+  to the browser and the screen copy to the handler, for nothing.
+- `Record<ChatLocale, X>` plus the structural-completeness test already gives what a bundle would: a missing
+  locale is a compile error, not a silent fallback.
+
+What replaces it is a repository-wide test that every locale-keyed constant covers every `CHAT_LOCALES`
+entry, so adding a third language fails loudly in every file that owes a string rather than quietly serving
+English. The comments are rewritten to record this decision, so nobody finishes an abandoned move later.
+
+**4. The switcher is two links in the per-locale layout, not a control in the shell.** It needs no client
+JavaScript, it appears in both of S14's states without the shell knowing it exists, and it keeps
+`chat-shell.tsx` about chat. PT is dropped (S9).
+
+**5. The cost of 1 and 2 together, stated rather than hidden: switching language mid-conversation starts a
+new one.** The locale is in the URL and the thread is in React state, so the navigation resets it. T12 adds
+no thread persistence — that is a mechanism with its own failure modes and nobody asked for it. A reload
+already loses the thread, so the only state where the URL and the copy could disagree is one that cannot
+survive a reload anyway.
+
+**S9's acceptance is a measurement, not an assertion:** the same question in EN and ES must retrieve the same
+chunk ids. It gets a live test gated on `DATABASE_URL_UNPOOLED && DATABASE_URL`, like the other twenty, and
+the parent re-measures it in the spot check. The EN/ES chip prompts are translations of each other, so the
+pairs already exist; what has never been checked is whether the whole top-k set matches, only that top-1 did.
