@@ -199,10 +199,16 @@ corrected inline: it said "scripted card" where three of the four scripted paths
 adding an optional field, and both sides of this payload ship in the same deploy. The medium tier's
 writer self-verification plus the parent's four mutations were therefore the whole requirement, and
 `review assess` on the two commits returns `review_due: false` (`under_budget`), so the slice stays open. |
-| T12 | S9 | delegated: 1 writer (Sonnet), seams decided inline | in progress |
-The locale moves into the URL (`/en`, `/es`), the switcher is two links in the per-locale layout, and
-`<html lang>` finally matches the content. The switcher is the single source of truth for the answer
-language (L34). No generic i18n layer: that promise is withdrawn, with reasons, in L34. |
+| T12 | S9 | delegated: 1 writer (Sonnet), seams decided inline, spot check inline | done |
+`app/[lang]/` is the root layout and the page; `/en` and `/es` prerender static and `<html lang>` is the
+route's locale in the SERVED markup. `/` redirects to `/en` from `next.config.ts`; `/pt` and any other
+segment are 404, never English under a foreign URL. The switcher is two `next/link` anchors with no client
+JavaScript, rendered by the layout. The i18n-layer promise is withdrawn in four files (L34, L35).
+822 tests across 28 files; lint, tsc, corpus:lint and build pass. Parent spot check re-measured the
+cross-language retrieval live, ran four independent mutations (each red) and probed a real `next start`:
+`/` 307 to `/en`, `/en` and `/es` 200 with the right `lang`, `/pt` and `/zz` 404 (L35).
+`Risk: none` — the URL shape changes, but nothing is pushed and this branch serves nobody, so no consumer
+exists yet. It becomes a live-site URL change at merge, which is the owner's decision. |
 | T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
 | T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
 | T15 | S12 | inline | pending | Eval suite + CI wiring |
@@ -1482,3 +1488,56 @@ survive a reload anyway.
 chunk ids. It gets a live test gated on `DATABASE_URL_UNPOOLED && DATABASE_URL`, like the other twenty, and
 the parent re-measures it in the spot check. The EN/ES chip prompts are translations of each other, so the
 pairs already exist; what has never been checked is whether the whole top-k set matches, only that top-1 did.
+
+---
+
+**L35 — T12 done, and the measurement that found the one thing S9 cannot yet prove (2026-12-08).**
+The five seams of L34 were built as decided. `app/[lang]/layout.tsx` is the root layout, so `<html lang>`
+comes from the route in the served markup — verified by reading `.next/server/app/en.html` and `es.html`
+directly, and again against a running `next start`, not from the writer's report.
+
+**THE FINDING, and it is about the corpus, not the code.** S9's acceptance is "the same question in EN and ES
+retrieves the same chunk ids". Measured live today across all five chip pairs at k=1, 2, 3 and the production
+k=5:
+
+- Every pair matches at k=1, k=2 and k=5. One pair does not match at k=3: `me` returns
+  `experience#_intro ai-whatsapp-chatbots#_intro hermes#_intro` in English and
+  `experience#_intro ai-whatsapp-chatbots#_intro 4castly#_intro` in Spanish. Two unrelated projects at almost
+  the same distance from a question that names neither; the multilingual embedding breaks the tie differently
+  per language. A property of the model, not a defect in the query path — same code, same table, same k.
+- **The production-k comparison is VACUOUS and nobody had noticed.** The corpus holds five chunks and the
+  handler retrieves top-k five, so every query returns the whole table and two sets cannot differ. S9's
+  acceptance is therefore passing today for a reason that has nothing to do with cross-language retrieval
+  working. The writer earned this finding by adding smaller k values so the test COULD fail; a set comparison
+  at production k alone would have been a green light that meant nothing.
+- So the exemption carries a trip wire, per the project's rule (origin `16104e8`): a test asserts that the
+  corpus still fits inside top-k, and fails the day it does not. On that day retrieval starts choosing, S9's
+  acceptance becomes a real claim for the first time, and the `me` divergence stops being harmless — a Spanish
+  visitor and an English one would be grounded on different documents for the same question.
+- The divergence is pinned to its measured ids in rank order rather than asserted away. That is a STRICTER
+  assertion than the equality it replaces: if the divergence disappears, the literals fail and ask for a
+  re-measurement; if a new pair starts diverging, the equality branch fails.
+
+**Four mutations run by the parent, each independently, each red:** a literal `lang="en"` in the layout (1
+failure), the `/` redirect removed (1), `es` dropped from `PAGE_METADATA` (3), and the stale i18n-layer
+comment put back in `lib/chat/relevance.ts` (1).
+
+**Two things the parent fixed that the writer could not or did not.** `lib/chat/relevance.ts` was the FOURTH
+file promising an i18n layer and sat outside the writer's allowed surfaces, so its comment was still stale;
+the test that checked the promise named three files, and a named-file list would have passed forever beside
+it. The test now scans all of `lib/`, `components/` and `app/` — the same lesson as S6's "one builder" check
+after T10's R3-002. The `node:fs` check in `tests/home-screen.test.ts` likewise named the page file; it now
+walks `app/`, because the route has moved once already and would move again unnoticed.
+
+**Recorded honestly: the RED evidence for T12 is weak.** The writer reports that `tests/i18n.test.ts` failed
+at collection before the implementation existed, which is a missing import, not an observed failing
+assertion. The eighteen mutations between us are what actually pin this work, and they are strong; the
+test-first step was not properly observed, and saying otherwise would be inventing evidence.
+
+**Verified:** 822 tests across 28 files, `pnpm lint`, `pnpm build`, `npx tsc --noEmit` and `pnpm corpus:lint`
+all clean. `/en` and `/es` prerendered static with a `◐ /[lang]` fallback shell for other segments; real
+server returns 307 `/` to `/en`, 200 with `lang="en"` and `lang="es"`, and 404 for `/pt` and `/zz`.
+
+**Next:** T13 (`getBookingUrl()`, the CTA into the two slots T11 and T12 left, and the funnel events — S10).
+`OPENROUTER_API_KEY` is still absent from the Vercel project environment, so a deploy today answers every
+chat request with an error.
