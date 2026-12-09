@@ -115,7 +115,9 @@ export function createChatHandler(deps: ChatHandlerDeps) {
 
     const parsed = parseChatRequest(body);
     if (!parsed.ok) return badRequest(parsed.error);
-    const { message, modelId, locale } = parsed.value;
+    const { message, modelId, locale, source } = parsed.value;
+    // Observation only (S10's funnel): which door the message came in by. Nothing branches on it.
+    console.info(JSON.stringify({ step: "message_received", source }));
 
     // A verified bot is let through: its signal IS valid, which is what S15 asks for, and a recruiter's agent
     // reading this site is the audience, not the threat. The spend stays bounded because it is keyed and rate

@@ -183,9 +183,12 @@ describe("the thread's source", () => {
     }
   });
 
-  it("leaves the booking CTA slot for T13 in both the limit card and the contact card", () => {
-    expect(read("components/chat/limit-card.tsx")).toMatch(/data-slot="booking-cta"/);
-    expect(read("components/chat/contact-card.tsx")).toMatch(/data-slot="booking-cta"/);
+  // T13 filled the slots T11 left. The behaviour of the CTA itself is pinned in tests/booking.test.ts.
+  it("puts the booking CTA in both the limit card and the contact card, in place of the empty slot", () => {
+    expect(read("components/chat/limit-card.tsx")).toMatch(/<BookingCta/);
+    expect(read("components/chat/contact-card.tsx")).toMatch(/<BookingCta/);
+    expect(read("components/chat/limit-card.tsx")).not.toMatch(/data-slot="booking-cta"/);
+    expect(read("components/chat/contact-card.tsx")).not.toMatch(/data-slot="booking-cta"/);
   });
 
   it("labels assistant answers only, in the design's label style, and only when there is a level and no degradation", () => {

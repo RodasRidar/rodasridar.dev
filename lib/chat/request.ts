@@ -18,6 +18,9 @@ export const MESSAGE_MAX_LENGTH = 2000;
 export const CHAT_LOCALES = ["en", "es"] as const;
 export type ChatLocale = (typeof CHAT_LOCALES)[number];
 
+export const CHAT_SOURCES = ["chip", "text"] as const;
+export type ChatSource = (typeof CHAT_SOURCES)[number];
+
 export const chatRequestSchema = z.object({
   message: z
     .string()
@@ -34,6 +37,9 @@ export const chatRequestSchema = z.object({
     })
     .default(DEFAULT_CHAT_MODEL_ID),
   locale: z.enum(CHAT_LOCALES).default("en"),
+  // Where the message came from (T13, L36): a chip click or typed text. Metadata on the one path, so the
+  // funnel can count chip clicks; nothing branches on it. Optional so every request already in flight parses.
+  source: z.enum(CHAT_SOURCES).default("text"),
 });
 
 export type ChatRequest = z.infer<typeof chatRequestSchema>;

@@ -78,5 +78,5 @@ export type BuildRequestOptions = {
  */
 export function buildChatRequest(input: ChatInput, options: BuildRequestOptions): ChatRequest {
   const message = input.kind === "chip" ? CHIP_PROMPTS[options.locale][input.chip] : input.text;
-  return { message, modelId: options.modelId ?? DEFAULT_CHAT_MODEL_ID, locale: options.locale };
+  return { message, modelId: options.modelId ?? DEFAULT_CHAT_MODEL_ID, locale: options.locale, source: input.kind };
 }

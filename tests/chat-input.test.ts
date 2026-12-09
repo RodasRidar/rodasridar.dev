@@ -28,12 +28,17 @@ function chipPrompts(locale: (typeof CHAT_LOCALES)[number]): string[] {
 describe("a chip and typed text make the same request (S6 acceptance)", () => {
   const cases = CHAT_LOCALES.flatMap((locale) => CHIP_IDS.map((chip) => [locale, chip] as const));
 
-  it.each(cases)("%s/%s: the object a chip builds equals the object typing the same words builds", (locale, chip) => {
+  // They differ in exactly one field, `source` (T13, L36 decision 4): metadata on the one path, so the funnel
+  // can tell a chip click from the same sentence typed. Everything the pipeline acts on stays identical.
+  it.each(cases)("%s/%s: the object a chip builds equals the object typing the same words builds, bar `source`", (locale, chip) => {
     const fromChip = buildChatRequest({ kind: "chip", chip }, { locale });
     const fromText = buildChatRequest({ kind: "text", text: CHIP_PROMPTS[locale][chip] }, { locale });
-    expect(fromChip).toEqual(fromText);
-    // Equal on the wire too, key order included: that is what the server actually receives.
-    expect(JSON.stringify(fromChip)).toBe(JSON.stringify(fromText));
+    const { source: chipSource, ...chipRest } = fromChip;
+    const { source: textSource, ...textRest } = fromText;
+    expect(chipRest).toEqual(textRest);
+    expect([chipSource, textSource]).toEqual(["chip", "text"]);
+    // Equal on the wire too, key order included, once `source` is set aside.
+    expect(JSON.stringify(chipRest)).toBe(JSON.stringify(textRest));
   });
 
   // Through the REAL boundary schema, not a copy of its rules: whatever the server's validation becomes,
@@ -47,7 +52,7 @@ describe("a chip and typed text make the same request (S6 acceptance)", () => {
 
   it("builds typed text through the same function, with the same fields", () => {
     const request = buildChatRequest({ kind: "text", text: "What does he build?" }, { locale: "es" });
-    expect(Object.keys(request)).toEqual(["message", "modelId", "locale"]);
+    expect(Object.keys(request)).toEqual(["message", "modelId", "locale", "source"]);
     expect(parseChatRequest(request)).toEqual({ ok: true, value: request });
   });
 
@@ -65,6 +70,30 @@ describe("a chip and typed text make the same request (S6 acceptance)", () => {
 
   it("does not pass through anything the visitor typed besides the message (no extra keys)", () => {
     const request = buildChatRequest({ kind: "text", text: "hello" }, { locale: "en" });
-    expect(Object.keys(request).sort()).toEqual(["locale", "message", "modelId"]);
+    expect(Object.keys(request).sort()).toEqual(["locale", "message", "modelId", "source"]);
+  });
+});
+
+describe("`source` on the request (T13, L36 decision 4)", () => {
+  it("is 'chip' for a chip and 'text' for typed text, from the one builder", () => {
+    expect(buildChatRequest({ kind: "chip", chip: "me" }, { locale: "en" }).source).toBe("chip");
+    expect(buildChatRequest({ kind: "text", text: "hi" }, { locale: "en" }).source).toBe("text");
+  });
+
+  it("survives the real boundary schema", () => {
+    for (const source of ["chip", "text"] as const) {
+      const parsed = parseChatRequest({ message: "hi", source });
+      expect(parsed).toMatchObject({ ok: true, value: { source } });
+    }
+  });
+
+  it("is optional with a default, so a request already in flight still parses", () => {
+    expect(parseChatRequest({ message: "hi" })).toMatchObject({ ok: true, value: { source: "text" } });
+    expect(parseChatRequest({ message: "hi", modelId: DEFAULT_CHAT_MODEL_ID, locale: "es" })).toMatchObject({ ok: true });
+  });
+
+  it("rejects a value outside the enum", () => {
+    expect(parseChatRequest({ message: "hi", source: "voice" }).ok).toBe(false);
+    expect(parseChatRequest({ message: "hi", source: "" }).ok).toBe(false);
   });
 });

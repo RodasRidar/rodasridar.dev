@@ -8,7 +8,7 @@
  *
  * The four structured blocks live in their own files and `text` stays here: it is one paragraph, and moving
  * it would only make the switch harder to read. `contact_card` carries no address and no booking URL by
- * design (response.ts), so its card renders the note and a slot for the CTA that T13 wires.
+ * design (response.ts), so its card renders the note and the booking CTA when booking is configured.
  */
 import type { AnswerBlock } from "../../lib/chat/response.ts";
 import { ContactCard } from "./contact-card.tsx";
@@ -17,7 +17,7 @@ import { ExperienceTimeline } from "./experience-timeline.tsx";
 import { ProjectCards } from "./project-cards.tsx";
 import { SkillsGrid } from "./skills-grid.tsx";
 
-export function BlockView({ block, copy }: { block: AnswerBlock; copy: ScreenCopy }) {
+export function BlockView({ block, copy, bookingEnabled }: { block: AnswerBlock; copy: ScreenCopy; bookingEnabled: boolean }) {
   switch (block.type) {
     case "text":
       return <p className="whitespace-pre-wrap text-body text-ink">{block.text}</p>;
@@ -28,15 +28,15 @@ export function BlockView({ block, copy }: { block: AnswerBlock; copy: ScreenCop
     case "experience_timeline":
       return <ExperienceTimeline entries={block.entries} />;
     case "contact_card":
-      return <ContactCard copy={copy} note={block.note} />;
+      return <ContactCard copy={copy} note={block.note} bookingEnabled={bookingEnabled} />;
   }
 }
 
-export function BlockList({ blocks, copy }: { blocks: AnswerBlock[]; copy: ScreenCopy }) {
+export function BlockList({ blocks, copy, bookingEnabled }: { blocks: AnswerBlock[]; copy: ScreenCopy; bookingEnabled: boolean }) {
   return (
     <div className="flex flex-col gap-md">
       {blocks.map((block, index) => (
-        <BlockView key={index} block={block} copy={copy} />
+        <BlockView key={index} block={block} copy={copy} bookingEnabled={bookingEnabled} />
       ))}
     </div>
   );

@@ -31,6 +31,7 @@ export function Thread({
   limit,
   partialText,
   pendingSources,
+  bookingEnabled,
 }: {
   copy: ScreenCopy;
   messages: ChatMessage[];
@@ -38,6 +39,7 @@ export function Thread({
   limit: LimitState | null;
   partialText: string | undefined;
   pendingSources: string[];
+  bookingEnabled: boolean;
 }) {
   return (
     <div className="flex w-full max-w-3xl flex-col gap-lg" aria-live="polite">
@@ -52,7 +54,7 @@ export function Thread({
         ) : (
           <article key={message.id} className="flex flex-col gap-sm">
             {!message.degraded && message.level && <LevelLabel copy={copy} level={message.level} />}
-            <BlockList blocks={message.blocks} copy={copy} />
+            <BlockList blocks={message.blocks} copy={copy} bookingEnabled={bookingEnabled} />
             {message.degraded && <p className="text-caption text-muted">{copy.degradedNotice}</p>}
             <SourcesBadge copy={copy} ids={message.sources} />
           </article>
@@ -68,7 +70,7 @@ export function Thread({
           <SourcesBadge copy={copy} ids={pendingSources} />
         </article>
       )}
-      {status === "limit" && limit !== null && <LimitCard copy={copy} limit={limit} />}
+      {status === "limit" && limit !== null && <LimitCard copy={copy} limit={limit} bookingEnabled={bookingEnabled} />}
       {status === "unavailable" && <p className="text-body text-error">{copy.unavailable}</p>}
       {status === "error" && <p className="text-body text-error">{copy.error}</p>}
     </div>

@@ -26,7 +26,7 @@ import { initialShellState, isHome, shellReducer } from "./shell-state.ts";
 import { createSubmitter } from "./submit.ts";
 import { Thread } from "./thread.tsx";
 
-export function ChatShell({ locale }: { locale: ChatLocale }) {
+export function ChatShell({ locale, bookingEnabled }: { locale: ChatLocale; bookingEnabled: boolean }) {
   const copy = SCREEN_COPY[locale];
   const [state, dispatch] = useReducer(shellReducer, initialShellState);
   // `dispatch` from `useReducer` is stable, so this is built once per locale and not once per render.
@@ -74,6 +74,7 @@ export function ChatShell({ locale }: { locale: ChatLocale }) {
           limit={state.limit}
           partialText={state.partialText}
           pendingSources={state.pendingSources}
+          bookingEnabled={bookingEnabled}
         />
       </div>
       {/* The dock (S6, S14). Sticky so the input stays under the thumb however long the thread grows, and
