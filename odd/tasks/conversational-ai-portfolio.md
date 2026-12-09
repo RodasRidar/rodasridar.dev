@@ -209,11 +209,15 @@ cross-language retrieval live, ran four independent mutations (each red) and pro
 `/` 307 to `/en`, `/en` and `/es` 200 with the right `lang`, `/pt` and `/zz` 404 (L35).
 `Risk: none` — the URL shape changes, but nothing is pushed and this branch serves nobody, so no consumer
 exists yet. It becomes a live-site URL change at merge, which is the owner's decision. |
-| T13 | S10 | delegated: 1 writer (Sonnet), seams decided inline | in progress |
-`getBookingUrl()` adapter, the CTA into the two slots T11 left, and the funnel. The CTA links OUT through
-a first-party redirect (`/go/book`) rather than lazy-loading a widget, so the click is measured by the
-server on its way out and no third-party code ever loads (L36). The row's earlier wording said
-"lazy-loaded CTA"; L36 explains why that is not what gets built. |
+| T13 | S10 | delegated: 1 writer (Sonnet), seams decided inline, spot check inline | done |
+`getBookingUrl()` validates to an `https:` URL or `undefined`; `/go/book` 307s there and 404s when unset;
+the CTA fills the two slots T11 left and renders only when booking is configured. No third-party code at
+any point. 874 tests across 29 files; lint, tsc, corpus:lint and build pass, `/en` and `/es` stay static
+and `/go/book` is dynamic. The writer found that a GET reading only the request is PRERENDERED under
+`cacheComponents`, which would have frozen `BOOKING_URL` at build time and hidden every click (L37).
+Parent spot check: four mutations each red (open redirect included), a real `next start` probed with and
+without the variable, and the repository-wide token rule written to close a silent-failure class.
+`Risk: none` — a new route and an additive optional request field, both of which nothing consumes yet. |
 | T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
 | T15 | S12 | inline | pending | Eval suite + CI wiring |
 | T16 | S2 | inline | pending | Protected corpus-authoring interview route |
@@ -1595,3 +1599,76 @@ Adding a pageview script is a privacy decision with a consent dimension, on a si
 and is aimed partly at EU recruiters, so it belongs to the owner and not to this task. S10's own known
 limitation stands beside it and must not be blurred: this measures CLICKS TO BOOK, never calls booked. Both
 go in writing next to the funnel, not in a commit message nobody reads twice.
+
+---
+
+**L37 — T13 done, and two things measurement overturned (2026-12-09).** The adapter, the redirect and the CTA
+are as L36 decided. Verified against a real `next start`, not from the writer's report: with no
+`BOOKING_URL`, `/go/book` is 404 and the page's HTML contains no CTA; with one set, `/go/book?from=limit`
+307s to it, and `/go/book?url=https://evil.example/` 307s to the CONFIGURED url, so the open-redirect guard
+holds against an actual request and not only in a unit test.
+
+**THE WRITER'S FINDING, and it would have silently broken the whole design.** Its first build showed
+`/go/book` as `○` — STATIC. Under `cacheComponents`, a route handler GET that reads only the `Request` is
+prerendered: the redirect would have been baked in at build and served from the CDN, which freezes
+`BOOKING_URL` at build time and hides every click from the logs. The funnel's one new signal would have
+measured nothing, and the page would have looked correct. `await connection()` opts the handler out, a test
+pins the call and its order, and deleting the call turns that test red.
+
+**A trap this leaves, documented in the README rather than hidden:** the two halves move at different times.
+`/go/book` reads the variable per request, so it starts and stops working immediately; whether the button
+RENDERS is decided when `/en` and `/es` are prerendered, which is what keeps those pages static. So setting
+the variable without rebuilding gives a working redirect and no button, and unsetting it without rebuilding
+gives a visible button that 404s — the exact thing L36's decision 3 exists to prevent. Proved, not reasoned:
+with the variable set at runtime only, the probe above returned a 307 while the served HTML contained no CTA.
+
+**TWO PREMISES I HELD AND MEASUREMENT KILLED.** Both were mine, and both would have gone into this log as
+facts.
+
+1. **"The live suite flapped, so retrieval must be non-deterministic."** Two live tests failed in one full
+   run (`skills` in the cross-language test, and the end-to-end limiter test). The obvious explanation was
+   approximate HNSW search or embedding jitter flipping a near-tie. Measured instead: three runs per locale,
+   byte-identical distances to six decimals. Retrieval is exactly deterministic, and `retrieve()` throws
+   rather than degrading, so a failed provider call cannot return wrong results quietly. The explanation was
+   wrong. What the measurement DID establish is that L35's divergence is much stronger than "a tie broken
+   differently": English ranks `hermes` third at .795152 and Spanish ranks it LAST at .840742, a .0456 move
+   in one document's distance while `experience` moves .0014. The numbers are now in the test beside the
+   fixture.
+2. **"The limiter test flaked because its bucket names collide across concurrent runs."** I wrote the fix and
+   the comment before checking, and the premise was false: `TABLE` is already `chat_rate_limit_test_<random>`
+   per run, so each run reads only its own table and buckets cannot collide. Reverted. The real cause is
+   narrower and worse: that test uses the REAL clock, because taking no injected `now` is what makes it end
+   to end, so it must land ELEVEN sequential round-trips to a remote free-tier database inside its own 60
+   SECOND window. It ran in 4.1s alone; under concurrent load the margin is the whole test. Its claim is "ten
+   through, the eleventh refused", not "within sixty seconds", so that one test now uses an hour-long window
+   and the race is gone. The file's shared `WINDOW` is untouched: the tests around it inject `now`, so for
+   them 60s is arithmetic and not a deadline.
+
+**The `skills` failure is recorded as unexplained, because it is.** Observed once, not reproduced in three
+isolated runs of the file or two subsequent full suites, and its error text was filtered out of the log I
+captured — so there is nothing to diagnose from. Writing a cause here would be inventing one.
+
+**A silent-failure class closed, repository-wide (`tests/design-tokens.test.ts`).** `--color-*: initial`
+deletes the stock palette, so Tailwind emits NOTHING for a utility whose value is not a declared token:
+`bg-zinc-50` and a typo like `bg-surfce` both compile to no CSS, with no warning and no failing test. The hex
+rule does not catch it and the stock-palette rule does not catch a typo. Until now the only defence was a
+human grepping `globals.css` before each review, which happened in T11, T12 and T13 and would not have kept
+happening. Every token-shaped utility in `app/` and `components/` must now resolve to a declared `@theme`
+token, a custom `@utility` (`bg-glow`), or one of a short explicit list of Tailwind's own values; a
+fabricated `bg-surfce` and a stock `bg-zinc-50` were both injected into a real component and both were
+reported by file and class. While building it, `size-2`, `size-3.5` and `size-6` were checked against the
+BUILT css: they compile, because only `--color-*` is reset and Tailwind's `--spacing: .25rem` survives.
+
+The weaker version of this check that T13's writer put in `tests/booking.test.ts` was REMOVED: it looked up
+only the handful of token names it already knew and skipped every other value in silence, so `rounded-pill`,
+`py-xs` and `bg-surfce` all passed it. A rule that claims more than it checks is worse than no rule, because
+it stops anyone from writing the real one.
+
+**Verified:** 874 tests across 29 files, `pnpm lint`, `pnpm build`, `npx tsc --noEmit` and `pnpm corpus:lint`
+all clean. `/en` and `/es` prerendered static, `/go/book` dynamic.
+
+**Next:** T14 (Langfuse tracing — S11). Still owned by the owner: the real `BOOKING_URL` (the adapter and the
+CTA are built and will stay invisible until it is set and the project redeployed); whether to add a pageview
+script, which is a privacy and consent decision; the three chat models (S13); the three FAQ questions (S16);
+the contact email (S14). `OPENROUTER_API_KEY` is still absent from the Vercel project environment, so a
+deploy today answers every chat request with an error.
