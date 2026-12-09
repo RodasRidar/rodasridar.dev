@@ -58,6 +58,8 @@ export type ScreenCopy = {
   /** The limit card's sentence about when the window reopens, from the 429's `retryAfterSeconds`. */
   limitReset: (retryAfterSeconds: number) => string;
   contactTitle: string;
+  /** The booking CTA (S10): the one conversion the site exists for. */
+  bookingCta: string;
   projectLink: string;
   chipsLabel: string;
   /** The language switcher (S9: EN and ES; PT is dropped). Each option is named in its own language. */
@@ -116,6 +118,7 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
       return `You can send more messages in about ${hours} ${hours === 1 ? "hour" : "hours"}.`;
     },
     contactTitle: "Get in touch",
+    bookingCta: "Book a call",
     projectLink: "View project",
     chipsLabel: "Suggested questions",
     switcher: {
@@ -158,6 +161,7 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
       return `Podrás enviar más mensajes en unas ${hours} ${hours === 1 ? "hora" : "horas"}.`;
     },
     contactTitle: "Ponte en contacto",
+    bookingCta: "Agenda una llamada",
     projectLink: "Ver proyecto",
     chipsLabel: "Preguntas sugeridas",
     switcher: {

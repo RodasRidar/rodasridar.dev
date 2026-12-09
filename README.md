@@ -32,6 +32,24 @@ Names only; never commit values. Set them in a local `.env.local` (not tracked) 
 - `LANGFUSE_PUBLIC_KEY`: Langfuse public key for tracing.
 - `LANGFUSE_SECRET_KEY`: Langfuse secret key for tracing.
 - `LANGFUSE_BASE_URL`: Langfuse API base URL (region host).
+- `BOOKING_URL`: `https:` address of the booking page. Server-only (no `NEXT_PUBLIC_` prefix): visitors are sent through `/go/book`, so the provider's address never reaches the browser. When unset or not a valid `https:` URL, `/go/book` is a 404 and the booking button does not render.
+
+## The booking funnel: what each step measures, and what it cannot
+
+No client analytics script is installed, so every step below is read from the platform's request logs.
+
+| Step | Signal | Limit |
+|------|--------|-------|
+| Visits | CDN requests for `/en` and `/es` | Coarser than pageviews: counts bots and prefetches, and says nothing about a person. |
+| Messages sent | `POST /api/chat` requests (log line `step: "message_received"`) | Counts requests the server accepted past parsing, including ones later refused by the bot check or the rate limit. |
+| Chip clicks | the `source` field (`"chip"` or `"text"`) on those requests | Only requests that reach the server; a chip clicked while the limit is spent is still a request. |
+| Booking-CTA clicks | `GET /go/book` requests (log line `step: "booking_click"`), with `from` naming the slot (`contact` or `limit`) | A click is a request, not a person: a double click or a prefetch counts twice. |
+
+**Retention is the real limit.** These are platform logs, not a durable counter. They are kept for as long as the hosting plan keeps logs, and then they are gone. A funnel that survives needs either an analytics product or a table, and nobody has decided which.
+
+**Separately, and not to be blurred into the above:** this measures *clicks to book*, never *calls booked*. There is no booking webhook, so the site cannot know whether a visitor who clicked then booked.
+
+**Changing `BOOKING_URL` needs a redeploy, and the two halves move at different times.** `/go/book` reads the variable per request, so it starts or stops working immediately. Whether the button RENDERS is decided when `/en` and `/es` are prerendered, which keeps those pages static. So setting the variable without rebuilding gives a working `/go/book` and no button, and unsetting it without rebuilding gives a visible button that 404s — the one thing the button is designed never to do. Redeploy after changing it; Vercel offers to.
 
 ## Learn More
 

@@ -46,9 +46,16 @@ describe("the locale route", () => {
     expect(resolveLocale("EN")).toBeNull();
   });
 
+  /**
+   * One shell, carrying the route's locale. Matched WITHOUT pinning what else the element passes: T13 added
+   * `bookingEnabled` beside `locale` and the old exact-element regex failed on it, which is a test breaking
+   * on a prop it never had an opinion about. The two claims it does have an opinion about — one shell, and
+   * the locale comes from the route — are both still asserted.
+   */
   it("renders the one chat shell with the route's locale", () => {
     const page = readFileSync(pagePath, "utf8");
-    expect(page).toMatch(/<ChatShell locale=\{locale\} \/>/);
+    expect(page.match(/<ChatShell\b/g)).toHaveLength(1);
+    expect(page).toMatch(/<ChatShell\b[^>]*\blocale=\{locale\}/);
   });
 
   it("keeps the static rendering: no dynamic or runtime export, no cookie or header read", () => {

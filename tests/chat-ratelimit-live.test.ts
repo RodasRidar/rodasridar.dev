@@ -176,8 +176,23 @@ describe.skipIf(!live)("concurrent admission through the pooled client", () => {
     expect(verdicts.every((v) => v.admitted)).toBe(true);
   });
 
+  /**
+   * This one uses the REAL clock, because that is what makes it end to end: `limiter.check()` takes no
+   * injected `now`. So it is a race against its own window — eleven sequential round-trips to a remote
+   * database must all land inside it, or the first hit ages out and the eleventh is admitted, failing on
+   * `eleventh.allowed` with nothing wrong in the code.
+   *
+   * It ran in 4.1s alone and FAILED once on 2026-12-09 while other live tests were hitting the same free-tier
+   * Neon instance concurrently; the full suite was green before and after, and this file passed three times
+   * in isolation. The 60s window the rest of the file uses was the whole margin. The claim here is "ten
+   * through, the eleventh refused" — not "within sixty seconds" — so the window gets an hour and the race
+   * disappears. The file's own `WINDOW` is left alone: the tests around this one inject `now` and seed hits
+   * relative to it, so for them 60s is arithmetic, not a deadline.
+   */
+  const UNRACEABLE_WINDOW = 60 * 60_000;
+
   it("enforces S7 end to end through the real limiter: ten through, the eleventh refused", async () => {
-    const limiter = createRateLimiter({ store: createNeonStore(pooled(), `${TABLE}_c`), windowMs: WINDOW });
+    const limiter = createRateLimiter({ store: createNeonStore(pooled(), `${TABLE}_c`), windowMs: UNRACEABLE_WINDOW });
     for (let i = 1; i <= RATE_LIMIT_MAX; i += 1) {
       expect((await limiter.check("203.0.113.200")).allowed, `request ${i}`).toBe(true);
     }

@@ -174,3 +174,109 @@ describe("no hard-coded hex outside globals.css", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+/**
+ * TOKEN EXISTENCE, repository-wide. The gap this closes is silent: `--color-*: initial` in `globals.css`
+ * deletes the stock palette, and Tailwind emits NOTHING for a utility whose value is not a declared token.
+ * `bg-zinc-50` and `bg-surfce` both compile to no CSS, no warning, no failing test — the element simply has
+ * no background. The hex rule above does not catch it, because nothing was hard-coded; the stock-palette
+ * rule does not catch a typo; and up to T13 the only defence was a human grepping `globals.css` by hand
+ * before each review, which happened three times and will not keep happening.
+ *
+ * So every token-shaped utility in `app/` and `components/` must resolve to one of: a token declared in
+ * `@theme`, a custom `@utility`, or one of Tailwind's own non-token values listed below. The allowlist is
+ * explicit and small on purpose: a value nobody has justified is a failure, not a pass.
+ */
+const SPACING_PREFIXES = ["p","px","py","pt","pb","pl","pr","m","mx","my","mt","mb","ml","mr","gap","w","h","size","top","bottom","left","right","inset"];
+const COLOR_PREFIXES = ["bg","border","ring","outline","fill","stroke","divide","from","to","via"];
+
+/** Tailwind's own values, which are not theme tokens and never will be. */
+const BUILT_IN = new Set([
+  "auto","full","fit","min","max","screen","px","none","0","dvh","svh","lvh",
+  "center","left","right","justify","start","end","balance","pretty","nowrap","wrap",
+  // border/divide/ring sides and widths: `border-t`, `border-2`
+  "t","b","l","r","x","y","s","e","2","4","8",
+]);
+const isNumeric = (value: string): boolean => /^-?[0-9]+(\.[0-9]+)?$/.test(value) || /^\[.+\]$/.test(value);
+
+/** Names declared as `--<ns>-<name>` in `@theme`, ignoring the `--x--line-height` style sub-properties. */
+const tokenNames = (ns: string): Set<string> =>
+  new Set([...css.matchAll(new RegExp(`--${ns}-([a-z0-9-]+):`, "g"))].map((m) => m[1]!).filter((n) => !n.includes("--")));
+
+/** `@utility bg-glow { … }` declares its own full class name. */
+const customUtilities = new Set([...css.matchAll(/@utility\s+([a-z0-9-]+)/g)].map((m) => m[1]!));
+
+const TOKENS = {
+  color: tokenNames("color"),
+  text: tokenNames("text"),
+  spacing: tokenNames("spacing"),
+  radius: tokenNames("radius"),
+  animate: tokenNames("animate"),
+};
+
+type Usage = { cls: string; file: string };
+
+/** Its own walk: the hex rule's `scanned` is scoped to that describe block, and sharing it across two rules
+ *  by widening a closure is how one rule silently narrows the other later. */
+function tsxFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
+    const path = join(dir, entry);
+    return statSync(path).isDirectory() ? tsxFiles(path) : path.endsWith(".tsx") ? [path] : [];
+  });
+}
+
+function utilitiesUsed(): Usage[] {
+  const used: Usage[] = [];
+  for (const file of [...tsxFiles("app"), ...tsxFiles("components")]) {
+    for (const attr of readFileSync(file, "utf8").matchAll(/className=\{?[`"']([^`"']+)/g)) {
+      for (const raw of attr[1]!.split(/\s+/)) {
+        if (raw !== "") used.push({ cls: raw, file });
+      }
+    }
+  }
+  return used;
+}
+
+/** `undefined` when the class is not token-shaped at all (`flex`, `items-center`, `whitespace-pre-wrap`). */
+function unresolved({ cls }: Usage): string | undefined {
+  const bare = cls.replace(/^[a-z-]+:/, "").replace(/^-/, "");
+  if (customUtilities.has(bare)) return undefined;
+  const cut = bare.indexOf("-");
+  if (cut < 1) return undefined;
+  const prefix = bare.slice(0, cut);
+  const value = bare.slice(cut + 1);
+  let pools: Set<string>[];
+  if (prefix === "text") pools = [TOKENS.text, TOKENS.color]; // `text-ink` is a colour, `text-body` a size
+  else if (prefix === "rounded") pools = [TOKENS.radius];
+  else if (prefix === "animate") pools = [TOKENS.animate];
+  else if (SPACING_PREFIXES.includes(prefix)) pools = [TOKENS.spacing];
+  else if (COLOR_PREFIXES.includes(prefix)) pools = [TOKENS.color];
+  else return undefined;
+  if (BUILT_IN.has(value) || isNumeric(value)) return undefined;
+  return pools.some((pool) => pool.has(value)) ? undefined : `${cls}  (${prefix})`;
+}
+
+describe("every token-shaped utility resolves to a declared token", () => {
+  it("has found the tokens and the custom utilities (the detector is not vacuous)", () => {
+    expect(TOKENS.color.size).toBeGreaterThan(8);
+    expect(TOKENS.spacing.size).toBeGreaterThan(4);
+    expect(TOKENS.text.size).toBeGreaterThan(5);
+    expect(customUtilities).toContain("bg-glow");
+    expect(utilitiesUsed().length).toBeGreaterThan(100);
+  });
+
+  it("reports a token that does not exist (it can fail)", () => {
+    expect(unresolved({ cls: "bg-notatoken", file: "x" })).toMatch(/bg-notatoken/);
+    expect(unresolved({ cls: "bg-zinc-50", file: "x" })).toMatch(/bg-zinc-50/);
+    expect(unresolved({ cls: "text-body", file: "x" })).toBeUndefined();
+    expect(unresolved({ cls: "flex", file: "x" })).toBeUndefined();
+  });
+
+  it("app/**/*.tsx and components/**/*.tsx use no utility that compiles to nothing", () => {
+    const offenders = utilitiesUsed()
+      .map((usage) => ({ usage, problem: unresolved(usage) }))
+      .filter((r) => r.problem !== undefined)
+      .map((r) => `${r.problem} in ${r.usage.file}`);
+    expect(offenders).toEqual([]);
+  });
+});
