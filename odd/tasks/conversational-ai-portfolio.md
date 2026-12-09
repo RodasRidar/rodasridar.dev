@@ -1771,3 +1771,62 @@ window, not a deletion policy**. Langfuse's own FAQ says data older than the win
 that without a retention policy it does not automatically delete event data. A README claiming traces are
 deleted after 30 days would be a false privacy assurance, which is exactly the class of small untrue
 statement the level labels in T11 were corrected to avoid.
+
+---
+
+**L40 — The credentials exist, the wire format is proven against the real service, and the deploy is still missing four variables (2026-12-09).**
+
+The owner created the Langfuse project and put the credentials in `.env.local`. Verified without reading the
+file and without printing a value, through `loadLocalEnv()` (which calls `process.loadEnvFile`, so the
+process reads it and nothing is echoed):
+
+- All three names are present and correctly spelled: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
+  `LANGFUSE_BASE_URL`. Checked by shape only — the `pk-lf-` key is in the public slot and the `sk-lf-` key in
+  the secret slot, not swapped. This was worth checking rather than assuming: Langfuse's own shell examples
+  use `LANGFUSE_HOST` while its SDK reads `LANGFUSE_BASE_URL`, so a quickstart copy-paste would have left
+  T14 permanently inert with no error anywhere.
+- The host is the **US** cloud region. That is the owner's choice and it is now an explicit, visible fact
+  rather than an accidental default, which is exactly what seam 1 of L38 required the variable for.
+
+**L38's architecture is no longer reasoned, it is measured.** A hand-built OTLP payload — no OpenTelemetry
+package anywhere — was posted to the live endpoint and then read back out of the project:
+
+```
+POST /api/public/otel/v1/traces -> 200 OK        (831 bytes, two spans)
+GET  /api/public/v2/observations ->
+  name=retrieval  type=RETRIEVER  traceId=3f0bf5bf…1615  parent=9ce5fe2a6ea6144b
+  name=chat       type=SPAN       traceId=3f0bf5bf…1615  parent=-
+```
+
+So the payload is accepted, stored, correctly NESTED through `parentSpanId`, and the observation type
+attribute is honoured — `langfuse.observation.type: "retriever"` comes back as `RETRIEVER`. The five
+official packages buy nothing this project needs. Two details worth keeping: the response is 200 with a JSON
+ingestion-job body rather than 204, so a sender must check `res.ok` and not expect an empty body; and
+ingestion remains asynchronous on their side after the 200, so "accepted" and "visible" are different claims
+and were checked separately.
+
+**A trap avoided by checking rather than remembering: `GET /api/public/traces` was REMOVED on 2026-11-16**
+and now returns HTTP 410 with a deprecation envelope. The current read path is
+`GET /api/public/v2/observations?fields=core,basic,usage&fromStartTime=<ISO>&toStartTime=<ISO>`. The write
+path is unaffected. Langfuse's HTTP surface has moved twice recently (the legacy `POST /api/public/ingestion`
+is deprecated too), which is the whole argument for the committed fixture: a wire format this project pins
+itself fails loudly, while a package's mapping can change under it silently. T15 records eval scores to
+Langfuse and will meet the same surface.
+
+**The deploy gap, read off the Vercel project rather than assumed.** Project `rodasridar`
+(`prj_1Lj4L1FHtwNYC55oLaI3Gn7HkgeO`) holds **only** the Neon-injected Postgres variables. It has NONE of the
+four variables this application needs:
+
+| Variable | Consequence of its absence on a deploy today |
+| --- | --- |
+| `OPENROUTER_API_KEY` | every chat request answers with an error — this one makes the site non-functional |
+| `LANGFUSE_PUBLIC_KEY` | no tracing; T14 ships inert exactly as designed |
+| `LANGFUSE_SECRET_KEY` | same |
+| `LANGFUSE_BASE_URL` | same |
+| `BOOKING_URL` | no booking button, and `/go/book` 404s (T13's L37) |
+
+None of these were set here. Writing a project's environment is an account change and the values are the
+owner's secrets; both are his to do. `.env.local` is covered by `.gitignore`'s `.env*` rule and no env file
+is tracked, so the credentials cannot reach a commit. Separately, Vercel's own API flags
+`securityIssues: ["readable-secret"]` on several of the Neon-injected variables — pre-existing, not caused by
+this work, and noted only because it is his project's posture to know about.
