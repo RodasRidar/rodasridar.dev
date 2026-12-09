@@ -209,7 +209,11 @@ cross-language retrieval live, ran four independent mutations (each red) and pro
 `/` 307 to `/en`, `/en` and `/es` 200 with the right `lang`, `/pt` and `/zz` 404 (L35).
 `Risk: none` — the URL shape changes, but nothing is pushed and this branch serves nobody, so no consumer
 exists yet. It becomes a live-site URL change at merge, which is the owner's decision. |
-| T13 | S10 | inline | pending | `getBookingUrl()` adapter, lazy-loaded CTA, funnel events |
+| T13 | S10 | delegated: 1 writer (Sonnet), seams decided inline | in progress |
+`getBookingUrl()` adapter, the CTA into the two slots T11 left, and the funnel. The CTA links OUT through
+a first-party redirect (`/go/book`) rather than lazy-loading a widget, so the click is measured by the
+server on its way out and no third-party code ever loads (L36). The row's earlier wording said
+"lazy-loaded CTA"; L36 explains why that is not what gets built. |
 | T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
 | T15 | S12 | inline | pending | Eval suite + CI wiring |
 | T16 | S2 | inline | pending | Protected corpus-authoring interview route |
@@ -1541,3 +1545,53 @@ server returns 307 `/` to `/en`, 200 with `lang="en"` and `lang="es"`, and 404 f
 **Next:** T13 (`getBookingUrl()`, the CTA into the two slots T11 and T12 left, and the funnel events — S10).
 `OPENROUTER_API_KEY` is still absent from the Vercel project environment, so a deploy today answers every
 chat request with an error.
+
+---
+
+**L36 — T13's seams, decided before the brief (2026-12-09).** S10 leaves three real choices open and the
+answers reshape the task, so they are settled here first.
+
+**1. Link out; do NOT lazy-load the provider's widget.** S10 allows either ("Lazy-load on click, or link
+out"). Linking out wins. A lazy-loaded embed still ships a third-party SDK the moment it is clicked, onto a
+page that today carries zero third-party code, and it has to be kept out of the initial bundle forever by
+discipline. S10's acceptance only demands that no booking script appear in the initial document or the first
+load's waterfall; linking out satisfies that with no third-party code at any point, which is also the
+cheapest thing under the USD 0-5 ceiling. The link opens in a new tab, so the conversation survives the
+visitor going to book.
+
+**2. The CTA points at a FIRST-PARTY redirect, `/go/book`, not at the provider's URL.** This is the decision
+that reshapes the funnel. S10 asks for "visits → messages sent → chip clicks → booking-CTA clicks", and the
+CTA click is the only step that happens entirely in the browser — so the obvious reading is that it needs a
+client analytics transport. It does not. Routing the click through our own server on its way out makes it a
+server request, which the platform already counts, and that buys:
+
+- no client analytics script, so no new dependency and no consent question;
+- no new public write endpoint, so no new abuse surface to rate-limit;
+- no new table and therefore no migration (which would have been high-risk item 1 for a click counter);
+- `BOOKING_URL` never reaches the browser, so it stays server-only — no `NEXT_PUBLIC_` — and switching
+  providers is an environment change in Vercel with no client bundle rebuild. That is S10's "one-line
+  change" taken further than it asked.
+
+The cost, stated: `/go/book` is dynamic (`ƒ`) and spends one function invocation per click, which is
+nothing, and the redirect URL is visible to the visitor, which is fine for a link they are choosing to follow.
+
+**3. The CTA renders only when booking is configured, and the component learns that as a BOOLEAN, never as a
+URL.** `getBookingUrl()` returns a validated https URL or `undefined`; a malformed value is `undefined`, not
+an `href` the visitor can click into nothing. With no `BOOKING_URL`, `/go/book` is a 404 and the CTA does not
+render at all. The project's rule applies: a guard that cannot do its job refuses, it never pretends. A
+button that looks like a way to book a call and goes nowhere is worse for a recruiter than no button, in the
+same way a hallucinated contact address is worse than none (S14).
+
+**4. The chat request gains `source: "chip" | "text"`.** The server cannot currently tell a chip click from a
+visitor typing the same sentence, because `buildChatRequest` flattens a chip into `message` — so the funnel's
+"chip clicks" step is unmeasurable without saying so on the wire. This is metadata on the ONE path, not a
+second path: S6's "not a separate code path" and the test counting exactly one `buildChatRequest` call across
+`components/` both stay true. Additive and optional at the boundary.
+
+**5. No analytics script in T13, and the funnel's limits are written down rather than implied.** Three of the
+four steps become server-measurable with the above: chat requests, their `source`, and the `/go/book`
+request. "Visits" without a client script is only CDN requests — coarser, and it counts bots and prefetches.
+Adding a pageview script is a privacy decision with a consent dimension, on a site that has no consent banner
+and is aimed partly at EU recruiters, so it belongs to the owner and not to this task. S10's own known
+limitation stands beside it and must not be blurred: this measures CLICKS TO BOOK, never calls booked. Both
+go in writing next to the funnel, not in a commit message nobody reads twice.
