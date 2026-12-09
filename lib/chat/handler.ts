@@ -51,6 +51,7 @@ import { resolveAnswer } from "./stream.ts";
 import { CHAT_EVENTS, encodeSseEvent, SSE_HEADERS } from "./sse.ts";
 import type { RateLimiter } from "./ratelimit.ts";
 import { attributionIds, type Retrieved } from "../db/retrieve.ts";
+import type { TraceOutcome, TraceRecord } from "../telemetry/trace.ts";
 
 /** What the handler needs from a bot check; the shape `checkBotId()` already returns. */
 export type BotVerdict = {
@@ -75,6 +76,16 @@ export type ChatHandlerDeps = {
   rateLimitKey: (request: Request) => string | null;
   /** S7. `check` consumes a slot; `peek` exists for the counter endpoints T10 and T11 will add. */
   rateLimit: RateLimiter;
+  /**
+   * S11, T14. Required, never optional, for the reason `checkBot` is: an optional dependency nobody wires is
+   * telemetry that is off, and nothing would fail to say so. Called EXACTLY ONCE per answered request, on
+   * every path that produces an answer or an attempt at one (scripted, off-topic, blocked, degraded, success,
+   * pipeline error, client disconnect), and not for an admission refusal (400, 403, 429, 503), where nothing
+   * was retrieved or generated. It is synchronous and its failure is swallowed: what it does (the route hands
+   * it to `after()`) is the route's business, and nothing it does may reach the visitor. This handler never
+   * imports `next/server`, so the framework's request scope stays at the Next boundary.
+   */
+  trace: (record: TraceRecord) => void;
 };
 
 /** Copy for a failed pipeline. The cause is logged server-side and never sent to the visitor. */
@@ -119,6 +130,61 @@ export function createChatHandler(deps: ChatHandlerDeps) {
     // Observation only (S10's funnel): which door the message came in by. Nothing branches on it.
     console.info(JSON.stringify({ step: "message_received", source }));
 
+    // T14 / S11. Observation only: nothing below branches on this. `emitTrace` is the single place the record
+    // is built and handed over, guarded so it fires once however many paths reach it.
+    const tr = {
+      startedAtMs: Date.now(),
+      t0: performance.now(),
+      outcome: "error" as TraceOutcome,
+      level: undefined as TraceRecord["level"],
+      chunks: [] as TraceRecord["chunks"],
+      degraded: false,
+      blocked: false,
+      suppressed: false,
+      prompt: undefined as TraceRecord["prompt"],
+      output: undefined as string | undefined,
+      usage: undefined as TraceRecord["usage"],
+      retrievalStart: undefined as number | undefined,
+      retrievalEnd: undefined as number | undefined,
+      generationStart: undefined as number | undefined,
+      generationEnd: undefined as number | undefined,
+    };
+    let traced = false;
+    const emitTrace = () => {
+      if (traced) return;
+      traced = true;
+      try {
+        const end = performance.now();
+        // A phase that started and never ended (a throw, a disconnect) is timed up to now: a retrieval that
+        // hangs is exactly the latency worth seeing.
+        const span = (start: number | undefined, stop: number | undefined) =>
+          start === undefined ? undefined : Math.max(0, (stop ?? end) - start);
+        deps.trace({
+          outcome: tr.outcome,
+          ...(tr.level !== undefined ? { level: tr.level } : {}),
+          locale,
+          source,
+          modelId,
+          message,
+          chunks: tr.chunks,
+          degraded: tr.degraded,
+          blocked: tr.blocked,
+          suppressed: tr.suppressed,
+          ...(tr.prompt !== undefined ? { prompt: tr.prompt } : {}),
+          ...(tr.output !== undefined ? { output: tr.output } : {}),
+          ...(tr.usage !== undefined ? { usage: tr.usage } : {}),
+          startedAtMs: tr.startedAtMs,
+          ...(tr.retrievalStart !== undefined ? { retrievalMs: span(tr.retrievalStart, tr.retrievalEnd)! } : {}),
+          ...(tr.generationStart !== undefined ? { generationMs: span(tr.generationStart, tr.generationEnd)! } : {}),
+          totalMs: end - tr.t0,
+        });
+      } catch {
+        // Telemetry must never fail the response (S11). Not even the error is logged with detail: it could
+        // carry whatever the hook touched.
+        console.warn("[chat] trace hook failed");
+      }
+    };
+
     // A verified bot is let through: its signal IS valid, which is what S15 asks for, and a recruiter's agent
     // reading this site is the audience, not the threat. The spend stays bounded because it is keyed and rate
     // limited like any other visitor. Narrowing this to an allowlist of names is the owner's call, recorded as
@@ -149,13 +215,14 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       // The counter fields are OMITTED rather than faked. The window was not consulted, so `used` and
       // `remaining` would be inventions, and `limit` alone would be a value the limiter did not just
       // report. The client treats a missing counter as "no new information", never as zero.
+      // Scripted by provenance: the router answered, no model was called (level.ts).
+      const localDone = doneData({ origin: "scripted", blocks: routed.answer.blocks, degraded: false });
+      tr.outcome = "scripted";
+      tr.level = localDone.level;
+      tr.output = JSON.stringify({ blocks: localDone.blocks });
+      emitTrace();
       return new Response(
-        encodeSseEvent(CHAT_EVENTS.sources, { ids: [], model: modelId }) +
-          encodeSseEvent(
-          CHAT_EVENTS.done,
-          // Scripted by provenance: the router answered, no model was called (level.ts).
-          doneData({ origin: "scripted", blocks: routed.answer.blocks, degraded: false }),
-        ),
+        encodeSseEvent(CHAT_EVENTS.sources, { ids: [], model: modelId }) + encodeSseEvent(CHAT_EVENTS.done, localDone),
         { status: 200, headers: SSE_HEADERS },
       );
     }
@@ -194,7 +261,10 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           }
         };
         try {
+          tr.retrievalStart = performance.now();
           const results = await deps.retrieveChunks(message);
+          tr.retrievalEnd = performance.now();
+          tr.chunks = results.map((r) => ({ id: r.id, distance: r.distance }));
 
           // The floor is checked before `sources` so the protocol keeps its invariant (one sources event,
           // first) while an off-topic answer claims no attribution: badges for chunks that grounded nothing
@@ -206,7 +276,11 @@ export function createChatHandler(deps: ChatHandlerDeps) {
             send(CHAT_EVENTS.sources, { ids: [], model: modelId, ...counter });
             // Skips generation, not the embedding: retrieval already paid for that one. T9 guards the spend.
             // Scripted, not free: a refusal is the server's sentence, and no model wrote it (level.ts).
-            send(CHAT_EVENTS.done, doneData({ origin: "scripted", blocks: offTopicAnswer(locale).blocks, degraded: false }));
+            const offTopicDone = doneData({ origin: "scripted", blocks: offTopicAnswer(locale).blocks, degraded: false });
+            tr.outcome = "off_topic";
+            tr.level = offTopicDone.level;
+            tr.output = JSON.stringify({ blocks: offTopicDone.blocks });
+            send(CHAT_EVENTS.done, offTopicDone);
             return;
           }
           send(CHAT_EVENTS.sources, { ids: attributionIds(results), model: modelId, ...counter });
@@ -214,6 +288,8 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           // Every retrieved chunk goes into the context, not only the top one: the floor is a go/no-go
           // decision about the question, never a filter on the evidence.
           const { system, prompt } = buildPrompt({ question: message, results, locale });
+          tr.prompt = { system, prompt };
+          tr.generationStart = performance.now();
           let streamError: unknown;
           const result = streamText({
             model: deps.languageModel(modelId),
@@ -225,6 +301,21 @@ export function createChatHandler(deps: ChatHandlerDeps) {
               streamError = error;
             },
           });
+
+          // Token usage is READ, never awaited on the request path: this callback fills `tr.usage` whenever the
+          // provider reports it, and the trace carries whatever has arrived by the time the stream closes. A
+          // provider that never reports usage must not be able to hold the stream open (S11). The rejection
+          // handler is what keeps a failed stream from surfacing as an unhandled rejection.
+          Promise.resolve(result.totalUsage).then(
+            (usage) => {
+              tr.usage = {
+                ...(usage.inputTokens !== undefined && { inputTokens: usage.inputTokens }),
+                ...(usage.outputTokens !== undefined && { outputTokens: usage.outputTokens }),
+                ...(usage.totalTokens !== undefined && { totalTokens: usage.totalTokens }),
+              };
+            },
+            () => {},
+          );
 
           // A schema miss never appears here: measured, this stream completes clean and empty. See stream.ts.
           //
@@ -252,6 +343,7 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           // The only decider. Reached on every path, including degraded prose, which produces no partials
           // at all and is therefore the one case the streaming scan can never see.
           const answer = guardAnswer(await resolveAnswer(result));
+          tr.generationEnd = performance.now();
           // `reason` is documented in response.ts as being for logs and traces, so it stays server-side.
           // A model that quietly stops honouring the schema has to be countable from the backend.
           if (answer.degraded) console.warn("[chat] degraded answer:", answer.reason);
@@ -267,19 +359,34 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           // them here. Sent exactly once on every path.
           // The level is decided here and nowhere else: it is not known at `sources` (generation has not run) and
           // the client cannot recover it from the blocks (level.ts). A degraded answer carries none.
-          send(CHAT_EVENTS.done, doneData({ origin: "model", blocks: answer.blocks, degraded: answer.degraded, blocked: answer.blocked }));
+          const modelDone = doneData({ origin: "model", blocks: answer.blocks, degraded: answer.degraded, blocked: answer.blocked });
+          tr.outcome = answer.blocked ? "blocked" : answer.degraded ? "degraded" : "answered";
+          tr.level = modelDone.level;
+          tr.degraded = answer.degraded;
+          tr.blocked = answer.blocked;
+          tr.suppressed = suppressed && !answer.blocked;
+          tr.output = JSON.stringify({ blocks: modelDone.blocks });
+          // A provider that ignores the abort can still finish after the reader left. Nobody read that answer,
+          // so it is counted as the disconnect it was, not as a delivered one.
+          if (clientGone || upstream.signal.aborted || request.signal.aborted) tr.outcome = "disconnected";
+          send(CHAT_EVENTS.done, modelDone);
         } catch (error) {
           if (clientGone || request.signal.aborted || upstream.signal.aborted) {
             // Ordinary navigation. Logging it as a failure would bury real provider and database errors in
             // the only failure signal this route emits.
             console.info("[chat] client disconnected before the answer finished");
+            tr.outcome = "disconnected";
           } else {
             console.error("[chat] pipeline failed:", error);
+            tr.outcome = "error";
             // The stream is already open, so the failure is delivered as an event rather than a status code;
             // closing silently would leave the client waiting for an answer that will never arrive.
             send(CHAT_EVENTS.error, { error: PIPELINE_ERROR_TEXT });
           }
         } finally {
+          // Before the stream closes, once, on every path. The hook only SCHEDULES work (the route hands it to
+          // `after()`), so nothing here waits on the network.
+          emitTrace();
           closed = true;
           try {
             controller.close();
