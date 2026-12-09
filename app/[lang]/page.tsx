@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { resolveLocale } from "../../components/chat/copy.ts";
+import { getBookingUrl } from "../../lib/booking/url.ts";
 import { ChatShell } from "../../components/chat/chat-shell.tsx";
 
 /**
@@ -11,5 +12,7 @@ import { ChatShell } from "../../components/chat/chat-shell.tsx";
 export default async function Home({ params }: PageProps<"/[lang]">) {
   const locale = resolveLocale((await params).lang);
   if (!locale) notFound();
-  return <ChatShell locale={locale} />;
+  // A boolean, never the URL: the provider's address stays on the server and the CTA goes through `/go/book`.
+  // Read from the environment at build time, so the page stays prerendered.
+  return <ChatShell locale={locale} bookingEnabled={getBookingUrl() !== undefined} />;
 }

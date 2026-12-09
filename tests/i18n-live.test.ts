@@ -24,10 +24,17 @@ const TOP_K = [1, 2, 3, RETRIEVE_DEFAULTS.topK] as const;
  * returns rather than asserted away.
  *
  * `me` agrees at k=1, k=2 and k=5 and disagrees at k=3: both languages put `experience` first and the
- * WhatsApp chatbots second, and then English takes `hermes` where Spanish takes `4castly`. The two are
- * unrelated projects at almost the same distance from a question that names neither, so the multilingual
- * embedding breaks the tie differently in each language. It is a property of the model, not a bug in the
- * query path: the same code, the same table, the same k.
+ * WhatsApp chatbots second, and then English takes `hermes` where Spanish takes `4castly`.
+ *
+ * NOT a near-tie, and not jitter. Measured 2026-12-09, three runs per locale, identical to six decimals:
+ *
+ *   en  experience .658939  ai-whatsapp .735524  hermes .795152  4castly .806096  magrolabs .815225
+ *   es  experience .657494  ai-whatsapp .755319  4castly .820438  magrolabs .822508  hermes .840742
+ *
+ * English ranks `hermes` THIRD and Spanish ranks it LAST, a difference of .0456 in its distance while
+ * `experience` moves by .0014. So the embedding's view of that one document really does depend on the
+ * language of the question. It is a property of the model, not a bug in the query path: same code, same
+ * table, same k, and the numbers repeat exactly.
  *
  * It does not break S9 TODAY, because the handler retrieves top-k 5 from a five-chunk corpus and therefore
  * hands the model the whole table in both languages. It is recorded because that stops being true the moment

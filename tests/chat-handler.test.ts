@@ -81,6 +81,39 @@ async function readEvents(response: Response) {
     });
 }
 
+describe("the `source` observation (T13, L36 decision 4)", () => {
+  it("logs one structured line with the source, and answers exactly as it did before", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      for (const source of ["chip", "text"] as const) {
+        info.mockClear();
+        const response = await createChatHandler(deps())(post({ message: "What does he build?", source }));
+        expect(response.status).toBe(200);
+        const lines = info.mock.calls
+          .map((c) => String(c[0]))
+          .filter((l) => l.startsWith("{"))
+          .map((l) => JSON.parse(l));
+        expect(lines.filter((l) => l.step === "message_received")).toEqual([{ step: "message_received", source }]);
+      }
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it("logs 'text' for a request that does not say, and logs nothing for a rejected body", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      await createChatHandler(deps())(post({ message: "What does he build?" }));
+      expect(info.mock.calls.map((c) => String(c[0]))).toContain(JSON.stringify({ step: "message_received", source: "text" }));
+      info.mockClear();
+      expect((await createChatHandler(deps())(post({ message: "" }))).status).toBe(400);
+      expect(info.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("message_received"))).toEqual([]);
+    } finally {
+      info.mockRestore();
+    }
+  });
+});
+
 describe("SSE encoding", () => {
   it("writes an event name, one data line and a blank-line terminator", () => {
     expect(encodeSseEvent("answer", { a: 1 })).toBe('event: answer\ndata: {"a":1}\n\n');
