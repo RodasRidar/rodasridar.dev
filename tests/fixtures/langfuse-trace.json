@@ -1,0 +1,70 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [{ "key": "service.name", "value": { "stringValue": "rodasridar.dev" } }]
+      },
+      "scopeSpans": [
+        {
+          "scope": { "name": "rodasridar.dev/chat" },
+          "spans": [
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "00000000000000a1",
+              "name": "retrieval",
+              "kind": 1,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000120000000",
+              "attributes": [
+                { "key": "langfuse.observation.type", "value": { "stringValue": "retriever" } },
+                { "key": "langfuse.observation.input", "value": { "stringValue": "What does he build?" } },
+                {
+                  "key": "langfuse.observation.output",
+                  "value": { "stringValue": "[{\"id\":\"4castly#_intro\",\"distance\":0.41},{\"id\":\"cv#experience\",\"distance\":0.58}]" }
+                },
+                { "key": "langfuse.trace.name", "value": { "stringValue": "chat" } },
+                { "key": "langfuse.trace.input", "value": { "stringValue": "What does he build?" } },
+                {
+                  "key": "langfuse.trace.output",
+                  "value": { "stringValue": "{\"blocks\":[{\"type\":\"text\",\"text\":\"He builds retrieval systems.\"}]}" }
+                },
+                { "key": "langfuse.trace.metadata.outcome", "value": { "stringValue": "answered" } },
+                { "key": "langfuse.trace.metadata.locale", "value": { "stringValue": "es" } },
+                { "key": "langfuse.trace.metadata.source", "value": { "stringValue": "chip" } },
+                { "key": "langfuse.trace.metadata.level", "value": { "stringValue": "structured" } },
+                { "key": "langfuse.trace.metadata.degraded", "value": { "boolValue": false } },
+                { "key": "langfuse.trace.metadata.blocked", "value": { "boolValue": false } },
+                { "key": "langfuse.trace.metadata.suppressed", "value": { "boolValue": true } },
+                { "key": "langfuse.trace.metadata.total_ms", "value": { "intValue": "1030" } }
+              ]
+            },
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "00000000000000b2",
+              "name": "generation",
+              "kind": 1,
+              "startTimeUnixNano": "1700000000120000000",
+              "endTimeUnixNano": "1700000001020000000",
+              "attributes": [
+                { "key": "langfuse.observation.type", "value": { "stringValue": "generation" } },
+                { "key": "langfuse.observation.model.name", "value": { "stringValue": "vendor/model-a" } },
+                {
+                  "key": "langfuse.observation.input",
+                  "value": { "stringValue": "[{\"role\":\"system\",\"content\":\"SYSTEM TEXT\"},{\"role\":\"user\",\"content\":\"PROMPT TEXT\"}]" }
+                },
+                {
+                  "key": "langfuse.observation.output",
+                  "value": { "stringValue": "{\"blocks\":[{\"type\":\"text\",\"text\":\"He builds retrieval systems.\"}]}" }
+                },
+                {
+                  "key": "langfuse.observation.usage_details",
+                  "value": { "stringValue": "{\"input\":1200,\"output\":80,\"total\":1280}" }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
