@@ -218,7 +218,16 @@ and `/go/book` is dynamic. The writer found that a GET reading only the request 
 Parent spot check: four mutations each red (open redirect included), a real `next start` probed with and
 without the variable, and the repository-wide token rule written to close a silent-failure class.
 `Risk: none` — a new route and an additive optional request field, both of which nothing consumes yet. |
-| T14 | S11 | inline | pending | Langfuse, async fire-and-forget, failure-path test |
+| T14 | S11 | delegated: 1 writer (Sonnet), seams decided inline, spot check inline | done |
+A first-party OTLP emitter, no OpenTelemetry package: `getLangfuseConfig()` is inert without all three
+variables, `buildTrace()` is pure, and the sender makes ONE bounded attempt with everything caught. `trace`
+is a REQUIRED field of `ChatHandlerDeps`, called once per request on every path; the route owns `after()`
+so `next/server` never reaches the handler. 917 tests across 31 files; lint, tsc, build and corpus:lint
+pass. PROVEN END TO END against a real `next start` with real credentials: a real chat request produced a
+real trace with the system prompt, the chunk ids and their distances, and token usage (L41). Parent spot
+check: six mutations each caught, and three of the parent's own read-side filters were wrong while the code
+was right every time. `Risk: none` — a required field on an internal injected type whose only consumers are
+the route and the tests. |
 | T15 | S12 | inline | pending | Eval suite + CI wiring |
 | T16 | S2 | inline | pending | Protected corpus-authoring interview route |
 
@@ -1830,3 +1839,78 @@ owner's secrets; both are his to do. `.env.local` is covered by `.gitignore`'s `
 is tracked, so the credentials cannot reach a commit. Separately, Vercel's own API flags
 `securityIssues: ["readable-secret"]` on several of the Neon-injected variables — pre-existing, not caused by
 this work, and noted only because it is his project's posture to know about.
+
+---
+
+**L41 — T14 done, proven end to end, and three times the parent was wrong and the code was right (2026-12-09).**
+
+S11 is satisfied from a real request, not from a unit test. A real `next start` with the owner's real
+credentials, a real chat message, a real model call, and then the trace read back out of Langfuse:
+
+```
+generation  usageDetails={"input":690,"output":904,"total":1594}  11.195 s
+            input = the real system and user prompt
+retrieval   output = [{"id":"hermes#_intro","distance":0.6936825},{"id":"4castly#_intro","distance":0.7852411}, …]
+```
+
+Retrieved chunks, final prompt, tokens and latency: all present, from the production path, through `after()`,
+with no OpenTelemetry package anywhere. The answer in that same request named "Mexico's banking sector" and
+"Peru's enterprise and banking sectors" without a single client name, so S8's authoring-time sanitization
+holds in the shape a visitor actually gets.
+
+**THE SPOT CHECK: six mutations, each one caught.**
+
+| mutation | result |
+| --- | --- |
+| the stream path never emits a trace | 13 tests red |
+| the routed-local path never emits | 1 red |
+| the `x-langfuse-ingestion-version` header is dropped | 1 red |
+| the retriever observation loses its type | 3 red |
+| the sender rethrows instead of swallowing (S11's whole point) | 2 red |
+| the timeout bound is removed | 1 red |
+
+A seventh, making `trace` optional, is caught by the COMPILER rather than a test: `tsc` reports
+`TS2722: Cannot invoke an object which is possibly 'undefined'` while the suite stays green, because Vitest
+does not type-check. Worth knowing precisely — the required-dependency convention of `006de2f` is enforced
+at build time here, so a CI pipeline that runs only the tests would not notice it being weakened. T15 should
+run `tsc` for that reason and not only the suite.
+
+**THREE TIMES I CONCLUDED A DEFECT AND THREE TIMES THE MEASUREMENT SAID IT WAS MY OWN READING.** Recorded
+because the pattern is the lesson, not the individual mistakes:
+
+1. **"Parentless sibling spans will split into two traces."** The writer dropped the parent/child nesting my
+   own probe had used, and admitted it never read back how Langfuse interpreted its payload — so I expected
+   two traces, four units instead of three, and a broken tree. Measured: `distinct traceIds: 1 | roots: 2`.
+   Langfuse groups by `traceId`; `parentSpanId` controls nesting WITHIN a trace, never membership. The
+   writer's shape is correct and costs exactly the three units L39 budgeted.
+2. **"The real server produced no trace."** My filter matched on `o.model` and on the message text, neither
+   of which the v2 read API returns in those fields. Counting every recent observation instead showed four
+   traces, each with its generation and retriever — the pipeline had been working the whole time.
+3. **"Token usage is missing, so S11 is unmet."** I read `o.usage?.input`. The field is `usageDetails`, with
+   `inputUsage` / `outputUsage` / `totalUsage` beside it. Dumping the raw object keys rather than guessing
+   field names ended it.
+
+Each time the honest move was the same one: stop asserting and print what is actually there. The standing
+rule from earlier in this feature — accepted is not stored, and stored is not interpreted — turns out to cut
+both ways, because a read that finds nothing is also a claim that needs checking.
+
+**One real finding, which is not a defect.** Cost comes back empty: `modelId` null, `costDetails` `{}`, every
+cost field null. Langfuse derives cost by matching the model id against its own pricing registry, and
+OpenRouter ids like `nvidia/nemotron-3.5-super-vl:free` are not in it. Since every model in use is a `:free`
+one, the true cost IS zero and a blank field reads it accurately. The README now says this with the measured
+numbers instead of the writer's honest "has not been checked".
+
+**What the parent fixed.** Making `trace` required broke `tests/chat-client.test.ts` at two deps literals,
+outside the writer's surfaces; it applied the fix, confirmed a clean build, then reverted and reported rather
+than reaching outside, which is the behaviour the brief asked for. The parent applied it with a comment
+explaining that the break is the point: the type refuses to let a caller forget the field, which is why this
+surfaced at build time instead of silently tracing nothing in production.
+
+**Still open, and stated as open.** Admission refusals (400, 403, 429, 503) are deliberately not traced, and
+the README says so — a burst of refused traffic is therefore invisible in Langfuse and visible only in the
+platform logs. Langfuse's behaviour at the 50,000-unit cap remains undocumented (L39). And the four
+environment variables named in L40 are still absent from the Vercel project, so a deploy today still answers
+every chat request with an error and traces nothing.
+
+**Next:** T15 (eval suite in CI — S12), which records scores to this same Langfuse surface and should run
+`tsc` as well as the suite, for the reason above.
