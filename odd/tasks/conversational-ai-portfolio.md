@@ -1738,3 +1738,36 @@ VISITOR'S OWN MESSAGE leaves this system for a third party. The corpus is saniti
 retrieved text is safe, but a visitor's typing is arbitrary. S11 specifies it, so it ships as specified and
 the README says so plainly; it is cheap to reverse while no keys exist, and it is his call rather than a
 default worth burying.
+
+---
+
+**L39 — What the Langfuse free tier actually costs, and the one thing nobody documents (2026-12-09).**
+
+S11 names "Hobby, free tier" without numbers, and the USD 0-5/month ceiling depends on them, so they were
+read off Langfuse's own pricing and billable-units pages rather than assumed:
+
+- Hobby includes **50,000 units/month**, with **no credit card**, and its "additional usage" column is
+  blank — no overage rate is published for it.
+- **Units = traces + observations + scores + facet results**, and each span is an observation. So the span
+  count per request is a COST decision, not a detail: two observations (one `retriever`, one `generation`)
+  cost 3 units per request and fit roughly **16,600 traced requests/month**; one observation per retrieved
+  chunk would cost 7 units on this five-chunk corpus and cut that to about **7,100**. T14 is therefore built
+  with exactly two observations and the chunk ids carried as an attribute on the retrieval one, with the
+  arithmetic written in a comment beside the code so the next person to add a span knows the price.
+- The `/otel` endpoint is rate limited to **1,000 req/min per organization**, returning HTTP 429 with
+  `Retry-After`. The sender treats 429 as an ordinary failure and never retries: a retry inside a serverless
+  instance costs money, and a retry loop against a rate limit costs more.
+- The next plan up is **USD 29/month**, which is above this project's entire ceiling. Hobby is not a
+  convenience here; it is the only option, which makes the 50k allowance a real boundary rather than a
+  generous one.
+
+**The gap, stated as a gap.** What happens when a Hobby project exhausts its 50,000 units is documented
+NOWHERE — not whether traces are dropped, the project is paused, or a charge appears. It cannot be confirmed
+from the published pages that a Hobby project can never be billed. Nothing is built on an assumption of
+graceful degradation at the cap, and this stays an open question for whoever sets the keys.
+
+One correction worth recording because it is easy to get backwards: on Hobby the **30 days is a data ACCESS
+window, not a deletion policy**. Langfuse's own FAQ says data older than the window is still stored, and
+that without a retention policy it does not automatically delete event data. A README claiming traces are
+deleted after 30 days would be a false privacy assurance, which is exactly the class of small untrue
+statement the level labels in T11 were corrected to avoid.
