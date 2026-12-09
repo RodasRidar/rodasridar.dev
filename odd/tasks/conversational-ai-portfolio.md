@@ -1672,3 +1672,69 @@ CTA are built and will stay invisible until it is set and the project redeployed
 script, which is a privacy and consent decision; the three chat models (S13); the three FAQ questions (S16);
 the contact email (S14). `OPENROUTER_API_KEY` is still absent from the Vercel project environment, so a
 deploy today answers every chat request with an error.
+
+---
+
+**L38 — T14's five seams, and why the official Langfuse package path is NOT the one being built (2026-12-09).**
+
+Measured before deciding. The canonical setup for AI SDK 7 on the Langfuse integration page installs FIVE
+packages — `@langfuse/client`, `@langfuse/vercel-ai-sdk`, `@langfuse/tracing`, `@langfuse/otel` and
+`@opentelemetry/sdk-node@>=0.202.0 <0.300.0` — and registers a `NodeSDK` in `instrumentation.ts` that starts
+on every cold start of every function. The Langfuse packages themselves are light (`@langfuse/core` has no
+dependencies); the OpenTelemetry Node SDK is not. Four reasons that path is rejected here, all specific to
+this repository rather than general taste:
+
+1. **The hazard already bit this project.** A runtime module reaching for `node:fs` made Turbopack trace the
+   whole project into the server bundle (origin `2f49a07`). `@opentelemetry/sdk-node` is exactly that shape
+   of dependency, and it would load on every cold start under a USD 0-5/month ceiling.
+2. **It does not deliver S11's main ask anyway.** S11 wants "retrieved chunks" traced. The AI SDK integration
+   traces the MODEL call; the retrieval step needs a hand-written observation either way. So the package path
+   buys the easy half of the spec and leaves the half that matters.
+3. **It cannot be tested here.** The Vitest environment is `node` by choice. S11's acceptance criterion is
+   "a test asserts the response still completes when the telemetry endpoint is unreachable" — directly
+   testable against an injected `fetch`, and testable against a global OpenTelemetry pipeline only by faith.
+   A criterion that can only be believed is the kind of vacuous acceptance L35 already caught once.
+4. **Blast radius.** S11 says telemetry must never be able to block or fail the response. A process-wide
+   `NodeSDK` is a larger surface than one `fetch` inside one callback with everything caught. The second gives
+   a provable non-interference property; the first gives a hoped-for one.
+
+So T14 builds a thin first-party emitter against Langfuse's documented OTLP HTTP endpoint:
+`POST <host>/api/public/otel/v1/traces`, HTTP Basic with the key pair, `x-langfuse-ingestion-version: 4`
+(without that header the docs say ingestion "can be delayed by up to 10 minutes"), body OTLP JSON
+(`resourceSpans > scopeSpans > spans`, hex `traceId`/`spanId`, `startTimeUnixNano`/`endTimeUnixNano`,
+attributes as `{key, value: {stringValue}}`). The legacy `POST /api/public/ingestion` is deprecated and is
+not used. This is a wire format pinned by a committed fixture, which is more honest than a package whose
+mapping can change under us without a failing test.
+
+**The five seams:**
+
+1. **Configured or inert, never half.** `getLangfuseConfig()` returns a config only when all THREE of
+   `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` are present, else `undefined`. The
+   host is required rather than defaulted because Langfuse runs separate EU, US and Japan clouds and
+   defaulting it would pick a data-residency region for European visitors by accident. Same shape as
+   `getBookingUrl()` in T13: no keys, no telemetry, no error.
+2. **A pure builder, a thin sender.** `buildTrace(input)` takes the ids, the timestamps and the record and
+   returns the OTLP object — no clock, no randomness, no I/O inside it, so the payload is pinnable in a test
+   exactly as `doneData` is. Sending is a separate function.
+3. **It never runs in the request path, and `after()` never reaches the handler.** `trace` becomes a
+   REQUIRED field of `ChatHandlerDeps` (the convention of `006de2f`: a guard dependency is required, never
+   optional), called once in the stream's `finally` on every path. The route supplies the implementation and
+   owns `after()` from `next/server`, so the Next request scope stays at the Next boundary and the handler
+   stays testable with an injected spy. Whether `after()` can even be called from inside a `ReadableStream`
+   start callback is UNVERIFIED and must be measured against a real `next start`, not assumed — T13's
+   prerendered route handler is the standing reminder of what assuming costs.
+4. **A timeout, which S11 did not ask for.** Fire-and-forget without one can hold a serverless instance open
+   waiting on a dead endpoint, and the instance is what costs money. `AbortSignal.timeout` bounds it. Named
+   here as an addition so it is not mistaken for a requirement.
+5. **Failure is the tested path.** Three injected failures — reject, timeout, HTTP 500 — must each leave the
+   response byte-identical to the untraced one with nothing thrown. Plus the trip wire this project has
+   earned twice (T8's stubbed guard, S6's one builder): a test proving the send is ACTUALLY attempted, or the
+   whole suite passes against a no-op.
+
+**Two things the owner owns, neither of them blocking.** Langfuse needs an account and a project, which is a
+third-party resource nobody but him may create; until the three variables are set, T14 ships inert and
+verified against a fake endpoint. And S11 asks for the "final prompt" to be traced, which means the
+VISITOR'S OWN MESSAGE leaves this system for a third party. The corpus is sanitized at authoring time so the
+retrieved text is safe, but a visitor's typing is arbitrary. S11 specifies it, so it ships as specified and
+the README says so plainly; it is cheap to reverse while no keys exist, and it is his call rather than a
+default worth burying.
