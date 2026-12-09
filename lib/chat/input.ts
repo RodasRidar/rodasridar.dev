@@ -11,9 +11,11 @@
  * dock (T11) both import it, and a test drives it through the real `parseChatRequest` rather than a copy of
  * that schema's rules.
  *
- * Copy lives here until T12 moves it into the i18n layer: one exported constant per locale, so that move is
- * one edit. The chip LABELS are UI copy and belong to T12; what has to stay here is the PROMPT, because it
- * is data the router (`route-input.ts`) matches against.
+ * Copy lives here and will not move into an i18n layer: that move was cancelled in T12 (L34). The prompts
+ * are measured strings, and a message bundle would separate each one from the warning below that guards it.
+ * The chip LABELS are UI copy and live in `components/chat/copy.ts`; what stays here is the PROMPT, because
+ * it is data the router (`route-input.ts`) matches against. `tests/i18n.test.ts` checks that every locale
+ * is present in each locale-keyed constant.
  */
 import { DEFAULT_CHAT_MODEL_ID } from "./models.ts";
 import type { ChatLocale, ChatRequest } from "./request.ts";

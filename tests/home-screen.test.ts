@@ -91,7 +91,7 @@ const files = (dir: string): string[] =>
   );
 
 describe("the screen's source", () => {
-  const page = readFileSync("app/page.tsx", "utf8");
+  const page = readFileSync("app/[lang]/page.tsx", "utf8");
   const blocks = readFileSync("components/chat/blocks.tsx", "utf8");
 
   it("replaced the create-next-app scaffold", () => {
@@ -138,7 +138,9 @@ describe("the screen's source", () => {
   });
 
   it("imports no node:fs in anything the browser or the server bundle loads", () => {
-    for (const file of [...files("components"), "app/page.tsx", "lib/chat/client.ts", "lib/chat/input.ts", "lib/chat/route-input.ts"]) {
+    // Every file of `app/` is walked rather than named: the route moved once already (T12), and a named
+    // list would have kept passing while the new layout imported `node:fs` unseen.
+    for (const file of [...files("components"), ...files("app").filter((f) => /\.tsx?$/.test(f)), "lib/chat/client.ts", "lib/chat/input.ts", "lib/chat/route-input.ts"]) {
       expect(readFileSync(file, "utf8"), file).not.toMatch(/node:fs|from "fs"/);
     }
   });

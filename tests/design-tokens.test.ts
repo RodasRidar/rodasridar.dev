@@ -158,7 +158,7 @@ describe("no hard-coded hex outside globals.css", () => {
   // Trip wire for the rule itself: it must be looking at the files it claims to. If the page moved or the
   // components directory emptied, an empty scan would pass this describe block forever.
   it("really scans the home page and the screen's components", () => {
-    expect(scanned).toContain(join("app", "page.tsx"));
+    expect(scanned).toContain(join("app", "[lang]", "page.tsx"));
     expect(scanned.some((f) => f.startsWith(join("components", "chat")))).toBe(true);
   });
 

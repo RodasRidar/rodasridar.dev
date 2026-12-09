@@ -1,5 +1,12 @@
 /**
- * UI copy for the screen (T10). One constant per locale, so T12 moves it into the i18n layer in one edit.
+ * UI copy for the screen (T10). One constant per locale, keyed by `ChatLocale`.
+ *
+ * There is no i18n layer and there will not be one (L34, T12). The move this comment used to promise is
+ * cancelled for three reasons: the chip prompts are measured strings that must stay beside the warning that
+ * guards them; the router and relevance copy runs on the server, and a shared bundle would ship it to the
+ * browser (and this file to the handler) for nothing; and `Record<ChatLocale, X>` already makes a missing
+ * locale a compile error. What guards a third language instead is `tests/i18n.test.ts`, which fails for
+ * every locale-keyed constant in `lib/` and `components/` that does not cover every `CHAT_LOCALES` entry.
  *
  * T11 added the thread's copy: the three level labels, the attribution prefix, the degraded notice, the
  * limit card's reset line and the contact card's heading. English and Spanish stay complete together, and a
@@ -10,7 +17,12 @@
  */
 import type { ChipId } from "../../lib/chat/input.ts";
 import type { AnswerLevel } from "../../lib/chat/level.ts";
-import type { ChatLocale } from "../../lib/chat/request.ts";
+import { CHAT_LOCALES, type ChatLocale } from "../../lib/chat/request.ts";
+
+/** The route's `[lang]` segment as a locale, or `null` for anything the site does not serve. */
+export function resolveLocale(value: string): ChatLocale | null {
+  return CHAT_LOCALES.find((locale) => locale === value) ?? null;
+}
 
 export type ScreenCopy = {
   heroTitle: string;
@@ -48,6 +60,24 @@ export type ScreenCopy = {
   contactTitle: string;
   projectLink: string;
   chipsLabel: string;
+  /** The language switcher (S9: EN and ES; PT is dropped). Each option is named in its own language. */
+  switcher: { label: string; options: Record<ChatLocale, { short: string; name: string }> };
+};
+
+/**
+ * What a search result and a browser tab show for each language's page. UI copy, so S9 covers it: a
+ * recruiter reads the description before they ever open the site. No address and no booking link here
+ * (S14: the contact address is unconfirmed).
+ */
+export const PAGE_METADATA: Record<ChatLocale, { title: string; description: string }> = {
+  en: {
+    title: "Richard Rodas",
+    description: "Richard Rodas, AI engineer. A portfolio you talk to: ask about his projects, experience and skills.",
+  },
+  es: {
+    title: "Richard Rodas",
+    description: "Richard Rodas, ingeniero de IA. Un portafolio con el que conversas: pregunta por sus proyectos, experiencia y habilidades.",
+  },
 };
 
 export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
@@ -88,6 +118,10 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
     contactTitle: "Get in touch",
     projectLink: "View project",
     chipsLabel: "Suggested questions",
+    switcher: {
+      label: "Language",
+      options: { en: { short: "EN", name: "English" }, es: { short: "ES", name: "Español" } },
+    },
   },
   es: {
     heroTitle: "Hola, soy Richard. Pregúntame lo que quieras sobre mi trabajo.",
@@ -126,5 +160,9 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
     contactTitle: "Ponte en contacto",
     projectLink: "Ver proyecto",
     chipsLabel: "Preguntas sugeridas",
+    switcher: {
+      label: "Idioma",
+      options: { en: { short: "EN", name: "English" }, es: { short: "ES", name: "Español" } },
+    },
   },
 };

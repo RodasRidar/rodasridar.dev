@@ -76,7 +76,10 @@ const GREETINGS: ReadonlySet<string> = new Set([
   "saludos",
 ]);
 
-// Copy lives here until T12 moves it into the i18n layer: one constant per locale, so that is one edit.
+// Copy lives here and will not move into an i18n layer: T12 cancelled that move (L34). This module runs on
+// the server, and a shared bundle would ship these sentences to the browser for nothing; a missing locale is
+// already a compile error through `Record<ChatLocale, string>`, and `tests/i18n.test.ts` fails if a key is
+// dropped from any locale-keyed constant.
 // Free of currency symbols, k-figures and the words the output denylist blocks; a test runs both the real
 // output guard and the real schema over it.
 
