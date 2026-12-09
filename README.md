@@ -29,9 +29,9 @@ Names only; never commit values. Set them in a local `.env.local` (not tracked) 
 - `DATABASE_URL_UNPOOLED`: Postgres direct (non-pooled) connection string used by ingestion and migrations.
 - `UPSTASH_REDIS_REST_URL`: Upstash Redis REST URL used for per-IP rate limiting.
 - `UPSTASH_REDIS_REST_TOKEN`: Upstash Redis REST token used for per-IP rate limiting.
-- `LANGFUSE_PUBLIC_KEY`: Langfuse public key for tracing.
-- `LANGFUSE_SECRET_KEY`: Langfuse secret key for tracing.
-- `LANGFUSE_BASE_URL`: Langfuse API base URL (region host).
+- `LANGFUSE_PUBLIC_KEY`: Langfuse public key for tracing. Server-only.
+- `LANGFUSE_SECRET_KEY`: Langfuse secret key for tracing. Server-only.
+- `LANGFUSE_BASE_URL`: `https:` host of your Langfuse region (EU, US or Japan). Required and deliberately not defaulted, so the region is your choice and not an accident. Telemetry is on only when all three variables are set; otherwise it is silently off.
 - `BOOKING_URL`: `https:` address of the booking page. Server-only (no `NEXT_PUBLIC_` prefix): visitors are sent through `/go/book`, so the provider's address never reaches the browser. When unset or not a valid `https:` URL, `/go/book` is a 404 and the booking button does not render.
 
 ## The booking funnel: what each step measures, and what it cannot
@@ -50,6 +50,33 @@ No client analytics script is installed, so every step below is read from the pl
 **Separately, and not to be blurred into the above:** this measures *clicks to book*, never *calls booked*. There is no booking webhook, so the site cannot know whether a visitor who clicked then booked.
 
 **Changing `BOOKING_URL` needs a redeploy, and the two halves move at different times.** `/go/book` reads the variable per request, so it starts or stops working immediately. Whether the button RENDERS is decided when `/en` and `/es` are prerendered, which keeps those pages static. So setting the variable without rebuilding gives a working `/go/book` and no button, and unsetting it without rebuilding gives a visible button that 404s — the one thing the button is designed never to do. Redeploy after changing it; Vercel offers to.
+
+## Observability: what a trace contains
+
+Every answered chat request sends one trace to Langfuse (S11), from a small first-party emitter in `lib/telemetry/` that posts to Langfuse's OTLP endpoint. No Langfuse or OpenTelemetry package is installed (see L38 in the feature log for why).
+
+**The visitor's own message is sent to Langfuse.** S11 asks for the final prompt to be traced, and the prompt contains whatever the visitor typed. The corpus is sanitized at authoring time, so retrieved text is safe; a visitor's typing is arbitrary and may contain personal data. The trace also holds the full system prompt and the answer the visitor received. If that is not acceptable, leave the three `LANGFUSE_*` variables unset: nothing is sent.
+
+What one trace holds:
+
+- the retrieved chunk ids with their cosine distances, as one `retriever` observation
+- the model id, the exact system and user prompt, the answer and the token usage, as one `generation` observation
+
+**Cost arrives empty, and that is correct rather than broken.** Measured against a real request on
+2026-12-09: token usage lands (`{"input":690,"output":904,"total":1594}`) and so does latency, but
+`modelId`, `costDetails` and every cost field come back null. Langfuse derives cost by matching the model id
+against its own pricing registry, and OpenRouter ids such as `nvidia/nemotron-3.5-super-vl:free` are not in
+it, so there is nothing to match. Every model this project uses is a `:free` one, so the real cost is zero
+and a blank cost field is an accurate reading of it, not a missing feature. If a paid model is ever added,
+cost will still read blank until a price is configured in Langfuse.
+- the locale, the request `source` (`chip` or `text`), the interaction level, and the flags `degraded`, `blocked` and `suppressed` (a streamed prefix tripped the output guard that the finished answer did not confirm)
+- the outcome (`scripted`, `off_topic`, `answered`, `degraded`, `blocked`, `error`, `disconnected`) and the latency of retrieval, generation and the whole request
+
+Requests refused before any work (a bad body, a bot, the rate limit) are not traced.
+
+**It can never block or fail an answer.** The send is scheduled with Next's `after()`, so it runs once the response has been sent. It is one attempt, bounded by a 5 second timeout, with every failure caught and no retry, an HTTP 429 included. A failure logs a status code or an error name, never a key or a message.
+
+**The budget.** Hobby is free up to 50,000 units a month, and a unit is a trace or an observation (or a score). A traced request is one trace plus at most two observations, so 3 units, which is roughly 16,600 traced requests a month. Do not add an observation per retrieved chunk: on a five-chunk corpus that is 7 units a request and about 7,100 requests. What happens when the allowance runs out is not documented by Langfuse, so nothing here assumes it degrades gracefully. On Hobby, the 30-day figure is how far back the UI and API let you read; Langfuse's FAQ says older data is still stored and that nothing is deleted automatically without a retention policy.
 
 ## Learn More
 

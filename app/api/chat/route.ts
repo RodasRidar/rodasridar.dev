@@ -21,6 +21,7 @@
  * segment config outright ("Route segment config \"dynamic\" is not compatible with
  * `nextConfig.cacheComponents`"). A POST handler is never prerendered, so nothing is lost.
  */
+import { after } from "next/server";
 import { checkBotId } from "botid/server";
 import { getDb } from "../../../lib/db/client.ts";
 import { retrieve } from "../../../lib/db/retrieve.ts";
@@ -29,6 +30,8 @@ import { createChatHandler, type BotVerdict } from "../../../lib/chat/handler.ts
 import { createChatProvider } from "../../../lib/chat/provider.ts";
 import { createRateLimiter } from "../../../lib/chat/ratelimit.ts";
 import { resolveWindowStore } from "../../../lib/chat/ratelimit-store.ts";
+import { createTraceHook, getLangfuseConfig } from "../../../lib/telemetry/langfuse.ts";
+import type { TraceRecord } from "../../../lib/telemetry/trace.ts";
 
 /** Set on every Vercel deployment, production and preview alike. Absent locally. */
 const onVercel = process.env.VERCEL_ENV !== undefined;
@@ -83,6 +86,20 @@ function rateLimitKey(request: Request): string | null {
   return onVercel ? null : "local-development";
 }
 
+/**
+ * S11, T14. The ONLY place `after` is imported, so Next's request scope stays at the Next boundary and the
+ * handler stays testable with a spy. The send is scheduled with `after()`, which runs once the response has
+ * been sent: nothing here is on the visitor's path.
+ *
+ * Resolved per request, like the model: a deployment without the three LANGFUSE_* variables gets an explicit
+ * no-op, not a missing dependency, so telemetry is off by configuration and never by accident.
+ */
+function trace(record: TraceRecord): void {
+  const config = getLangfuseConfig();
+  if (config === undefined) return;
+  createTraceHook({ config, schedule: (task) => after(task) })(record);
+}
+
 const handler = createChatHandler({
   retrieveChunks: (query) => retrieve(getDb(), query),
   // Built per request so a missing key fails this request rather than the build, and so a rotated key is
@@ -91,6 +108,7 @@ const handler = createChatHandler({
   checkBot,
   rateLimitKey,
   rateLimit,
+  trace,
 });
 
 export const POST = handler;

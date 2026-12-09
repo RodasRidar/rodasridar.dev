@@ -54,6 +54,8 @@ const deps = (overrides: Partial<ChatHandlerDeps> = {}): ChatHandlerDeps => ({
   checkBot: async () => ({ isBot: false }),
   rateLimitKey: () => "1.2.3.4",
   rateLimit: { check: async () => rateVerdict(true), peek: async () => rateVerdict(true) },
+  // Required by the type (T14, S11); these tests are not about telemetry, so it observes nothing.
+  trace: () => {},
   ...overrides,
 });
 

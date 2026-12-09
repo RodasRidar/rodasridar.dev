@@ -186,6 +186,10 @@ describe("the client against the real handler", () => {
     retrieveChunks: async () => [],
     languageModel: () => { throw new Error("must not be called"); },
     checkBot: async () => ({ isBot: false }),
+    // These tests are about the wire format, not telemetry, so the sink does nothing. It is still a
+    // REQUIRED field (006de2f): the type refuses to let a caller forget it, which is why adding it broke
+    // the build here rather than silently tracing nothing in production.
+    trace: () => {},
     rateLimitKey: () => "198.51.100.9",
     rateLimit: limiter,
   });
@@ -339,6 +343,7 @@ describe("the interaction level on done (T11, S5)", () => {
       retrieveChunks: async () => [],
       languageModel: () => { throw new Error("must not be called"); },
       checkBot: async () => ({ isBot: false }),
+      trace: () => {},
       rateLimitKey: () => "203.0.113.9",
       rateLimit: createRateLimiter({ store: createMemoryStore() }),
     });
