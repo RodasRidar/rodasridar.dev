@@ -2240,3 +2240,58 @@ owner after 21:00 local — harmless for a corpus date, but it is UTC, not local
 number in a draft that was never emitted, so it points at text the owner never sees. There is no UI; the route
 is driven by `curl`. And the writer left two scratch backups outside the worktree, one in `/tmp` despite the
 brief; the parent removed both.
+
+---
+
+**L49 — the review that found the hole in my measurement, not in my code (2026-12-10).**
+
+Three lenses over the whole T15+T16 candidate, 17 files and 1834 lines. The automated assessment said
+`medium` / `under_budget`; I raised it myself to `high` with `--escalate-item 2`, because my own Risk line for
+T16 names a new authentication boundary and the contract allows raising but never lowering. Approved with 11
+findings, `authority: burned`. Nine were real. Here is what they cost.
+
+**The one that matters, found twice from two directions (R1-001 and R3-001).** The rule I added in `9f14325`
+carried the flags `iu`. Under `/iu`, case folding applies to `\p{Lu}`, so **the leading-uppercase requirement
+silently vanished** and the rule matched any lowercase `<word>bank`: `riverbank`, `databank`, `snowbank`. That
+file feeds the PRODUCTION chat output guard, so ordinary answers would have been refused. Measured and
+confirmed in nine words of test. Replaced by an explicit alternation under `u` alone, which also catches
+`ScotiaBank` and `SCOTIABANK` that the old rule missed.
+
+**The one that is worse (R3-003).** `\bBanc\p{L}{2,}\b` also matched `Bancario`, `Bancaria`,
+`Bancarizacion`, `Bancarrota` and `Bancada` — **on a site that answers in Spanish**. Removed outright rather
+than narrowed, because the words it genuinely distinguished were two brand names, and two names are not a
+structural shape; by the file's own policy they belong in the gitignored term layer. So the compound half of
+the hole stays closed and the rest is openly open.
+
+**Why the measurement failed, which is the only part worth remembering.** Both commits before this one claim,
+in their own messages, that the patterns were "measured against legitimate text before being added". They
+were. The set was brands, plus the handful of English phrases I happened to think of. **No lowercase compound.
+No Spanish at all, on a bilingual site.** So L46's rule — name the measurement behind a claim — was satisfied
+and still produced a false claim, because *the measurement's coverage is itself a claim*, and I never named
+that one. The 20 cases now in `chat-guard.test.ts` are the measurement done properly; 10 of them go red
+against the rules they replace.
+
+**The repeat offence (R2-001).** Last review retracted a billing claim from `README.md`. This one found the
+same guarantee still sitting in `lib/telemetry/score.ts` — **the module the README itself points at as the
+home of the cost reasoning** — and in `evals/live.ts`. I fixed the copy and left the canonical source. Both
+now say the stored behaviour and name the invoice as unmeasured.
+
+**And a number that was simply wrong (R2-003).** The reviewer noted that `recordRun` passes TWO span ids while
+the arithmetic claims "1 trace + 1 observation", so the documented unit count could not be checked from the
+code. It can be checked from the service: `GET /api/public/v2/observations` shows every such trace holding
+two, a GENERATION and a RETRIEVER. So a run costs **19 units, not 18**, and the allowance is roughly 2,631
+runs a month, not 2,770. Corrected by measurement rather than by hedging.
+
+**Three smaller ones, all real.** The task table has been broken since **T11, not T15** — five rows carried
+four cells with their evidence running on as plain paragraphs, so everything after T10 stopped being a table;
+the reviewer saw only the row the diff touched. One refusal builder served two situations, telling the owner
+"nothing was sent to the model" when the MODEL had produced the match. And a test title claimed oversized-body
+coverage it never exercised.
+
+**One fix of mine shipped a bug that its own new test caught.** The empty-question guard (R3-004) tested
+`length === 0` while the trim lived in `route.ts`, so a whitespace-only answer walked straight through the
+handler that owns the rule. A guard that depends on one caller tidying up first is not a guard. Both new
+guards are proven by mutation: dropping the trim turns 2 red, collapsing the two refusal reasons turns 1 red.
+
+Final state: **1016 passed / 1 skipped** across 34 files, `tsc` clean, `pnpm lint` clean, build compiled with
+`ƒ /api/corpus/interview`, `corpus:lint` OK on 11 committed patterns.
