@@ -10,13 +10,22 @@
  *
  * The id is the whole point of `scoreId`. Omitting `id` DUPLICATES the score on every post (measured: the same
  * object posted twice read back as two stored scores), and a score is a billable unit. A stable id per run and
- * per case turns a CI re-run of the same run into an overwrite instead of a second charge.
+ * per case therefore keeps the STORED record from multiplying when a run is repeated.
+ *
+ * What that costs is NOT claimed here. Whether Langfuse bills a unit for ingesting an event re-sent under an
+ * existing id was never measured, and the usage API does not expose it. An earlier version of this paragraph
+ * promised an "overwrite instead of a second charge"; the README's own section says the billing was not
+ * measured, and a review found this module -- the place the README points at for the cost reasoning --
+ * still carrying the guarantee the README had retracted. Say the stored behaviour, not the invoice.
  *
  * UNIT ARITHMETIC (Hobby: 50,000 units a month; units = traces + observations + scores):
- *   one eval run = 1 trace + 1 observation + N scores, N being the number of LIVE cases (16 today)
- *   => 18 units a run, roughly 2,770 runs a month before the allowance is gone.
- * That is why the run shares ONE trace instead of one per case (3 units a case, 48 a run), and why only the
- * live job records at all: the deterministic layer runs on every push and has nothing a model could regress.
+ *   one eval run = 1 trace + 2 observations + N scores, N being the number of LIVE cases (16 today)
+ *   => 19 units a run, roughly 2,631 runs a month before the allowance is gone.
+ * The TWO observations were measured on 2026-12-09, not derived: `recordRun` passes two span ids, and a
+ * read-back of `GET /api/public/v2/observations` shows every such trace holding two, a GENERATION and a
+ * RETRIEVER. This paragraph said one observation and 18 units until that read-back corrected it.
+ * The run still shares ONE trace instead of one per case (4 units a case, 64 a run), and only the live job
+ * records at all: the deterministic layer runs on every push and has nothing a model could regress.
  */
 import { createHash } from "node:crypto";
 import type { LangfuseConfig } from "./langfuse.ts";

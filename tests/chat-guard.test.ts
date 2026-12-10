@@ -122,32 +122,49 @@ describe("recorded limitations of the committed list (owner to decide)", () => {
   });
 
   /**
-   * The hole this used to document is now PARTLY closed, and the part that remains open cannot be closed the
-   * same way (T16). A single-token brand has no shape, so it was unreachable by structural rules -- except
-   * where the brand is a COMPOUND, which most of them are: `Scotiabank` is a word plus "bank", `Bancomer` is
-   * "Banc" plus a word. Two rules catch that morphology. Measured against legitimate text before being added,
-   * because a false positive here censors the corpus: "the banking sector", "Mexico's banking sector",
-   * "Banking and fintech", "a bank transfer", "banca digital", "Banca" and a bare "Banco" are all still clean,
-   * and "Mexico's banking sector" is a phrase a real answer already produces (L41).
+   * The compound half of the bare-brand hole, now with the rule that survived review. The FIRST attempt
+   * carried the flags "iu", and under /iu case folding applies to `\\p{Lu}`, so the leading-uppercase
+   * requirement silently vanished and the rule matched any lowercase `<word>bank`: `riverbank`, `databank`,
+   * `snowbank`. This file feeds the PRODUCTION chat output guard, so that would have refused ordinary answers.
+   * A second rule (`\\bBanc\\p{L}{2,}\\b`, for `Bancomer` and `Bancolombia`) was removed outright: it also
+   * matched `Bancario`, `Bancaria`, `Bancarizacion`, `Bancarrota` and `Bancada` on a site that answers in
+   * Spanish. Two brand names are not a structural shape; they belong to the gitignored term layer.
+   *
+   * Both holes existed because the first measurement was too narrow: brands plus a handful of English phrases
+   * I happened to think of, with no lowercase compound and no Spanish at all. The cases below are that
+   * measurement done properly, and they are the rule's contract now.
    */
-  it.each(["Scotiabank", "Interbank", "Citibank", "Bancomer", "Bancolombia"])("compound brand %s is now blocked", (brand) => {
-    const out = guardAnswer(answerOf(textBlock(`He built the payments platform at ${brand}.`)));
-    expect(out.blocked).toBe(true);
+  it.each(["Scotiabank", "ScotiaBank", "Interbank", "Citibank", "SCOTIABANK"])("compound brand %s is blocked", (brand) => {
+    expect(guardAnswer(answerOf(textBlock(`He built the payments platform at ${brand}.`))).blocked).toBe(true);
   });
 
-  /**
-   * WHAT REMAINS OPEN, and why no rule is coming for it. An ACRONYM (`BBVA`, `HSBC`, `BCP`) is
-   * indistinguishable from any other capitalised acronym, and a contracted name (`Banorte`, `Itau`,
-   * `Davivienda`) from any other capitalised word: `\bBan\p{L}{3,}` would catch `Banorte` and also `Banking`,
-   * which the corpus legitimately says. So these stay for the specific-term layer in denylist.local.json,
-   * which is gitignored and therefore absent at runtime and in CI. The only guard for them is the
-   * authoring-time human review that S2 requires, and T16's interview route says so in its own output rather
-   * than letting the owner assume the scan covered it. This test exists so that stays measured, not assumed.
-   */
-  it.each(["BBVA", "HSBC", "Banorte", "Davivienda"])("still open, structurally unreachable: %s passes", (brand) => {
-    const out = guardAnswer(answerOf(textBlock(`He built the payments platform at ${brand}.`)));
-    expect(out.blocked).toBe(false);
+  // The regression the review caught. Every one of these is a word a real answer can use.
+  it.each(["riverbank", "databank", "snowbank", "a data bank of embeddings"])("ordinary English %s is NOT blocked", (text) => {
+    expect(guardAnswer(answerOf(textBlock(`The design uses a ${text} for storage.`))).blocked).toBe(false);
   });
+
+  // The site answers in Spanish too, which the first measurement ignored completely.
+  it.each(["Sector Bancario", "Bancaria", "Bancarizacion", "Bancarrota", "Bancada", "banca digital", "Banca", "Banco"])(
+    "legitimate Spanish %s is NOT blocked",
+    (text) => {
+      expect(guardAnswer(answerOf(textBlock(`Trabajo en ${text} durante cinco anos.`))).blocked).toBe(false);
+    },
+  );
+
+  /**
+   * WHAT REMAINS OPEN, and why no rule is coming. An ACRONYM (`BBVA`, `HSBC`, `BCP`) cannot be told from any
+   * other acronym, and a contracted name (`Banorte`, `Itau`, `Davivienda`, and now `Bancomer` and
+   * `Bancolombia`) from any other capitalised word. They stay for the specific-term layer in
+   * denylist.local.json, which is gitignored and therefore absent at runtime and in CI, so the only guard for
+   * them is the authoring-time human review S2 requires -- which T16's route states in its own output rather
+   * than letting the owner assume the scan covered it. This test keeps that measured, not assumed.
+   */
+  it.each(["BBVA", "HSBC", "Banorte", "Davivienda", "Bancomer", "Bancolombia"])(
+    "still open, structurally unreachable: %s passes",
+    (brand) => {
+      expect(guardAnswer(answerOf(textBlock(`He built the payments platform at ${brand}.`))).blocked).toBe(false);
+    },
+  );
 });
 
 describe("scanPartial (streaming partials)", () => {
