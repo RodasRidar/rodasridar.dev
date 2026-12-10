@@ -228,7 +228,14 @@ real trace with the system prompt, the chunk ids and their distances, and token 
 check: six mutations each caught, and three of the parent's own read-side filters were wrong while the code
 was right every time. `Risk: none` — a required field on an internal injected type whose only consumers are
 the route and the tests. |
-| T15 | S12 | inline | pending | Eval suite + CI wiring |
+| T15 | S12 | delegated: 1 writer (Sonnet), seams decided inline, spot check inline | done |
+Two layers that are not interchangeable. The DETERMINISTIC one needs no secret and blocks the build: 22
+guardrail cases against the real guard and 14 schema cases against the real `answerSchema`. The LIVE one
+needs credentials and gates itself: 11 retrieval cases at top-k 3 and 5 parity pairs, with scores posted to
+Langfuse. `.github/workflows/ci.yml` runs `verify` (no secrets, required) and `evals` (gated, never on
+`pull_request`). Verified independently by the parent: **907 passed / 55 skipped with no credentials anywhere**,
+961 / 1 with them. Three mutations caught, one of them only by the compiler. `Risk: item 5 (a new CI workflow;
+the required job uses no secrets and the live job cannot be reached by a fork's pull request)`. |
 | T16 | S2 | inline | pending | Protected corpus-authoring interview route |
 
 Route is recorded as `inline` by default. A task is re-routed to a delegated writer only when a named trigger holds; the trigger is recorded here when it does.
@@ -2010,3 +2017,69 @@ Read-back for verification is `GET <base>/api/public/v3/scores?name=<name>`, and
 NOT include `traceId` — `fields=details,subject` is needed to see what a score is attached to. The v2 score
 reads are deprecated. That is the third Langfuse endpoint in two tasks whose shape differs from the obvious
 guess, after the removed `GET /api/public/traces` and the read-back field names in L41.
+
+---
+
+**L44 — T15 done: the suite that blocks needs no secret, and the required job has a network dependency nobody put there on purpose (2026-12-09).**
+
+S12's contradiction from L42 is resolved in the shape the spec needed rather than the shape it asked for. The
+layer that fails the build calls nothing over the network: 22 guardrail cases run the REAL guard (17 expect a
+block, 5 expect a pass) and 14 schema cases run the REAL `answerSchema` (6 valid, 8 degraded). The layer that
+needs credentials gates itself like every other live test here and blocks only in a job that holds them.
+
+**The number that matters, measured by the parent and not taken from the report:** an `rsync` copy of the tree
+with no `.env` file of any kind, every credential variable unset, `node_modules` symlinked —
+**907 passed, 55 skipped, 28 files passed, 5 skipped, zero failures.** So the required `verify` job is green on
+a repository that has no secrets, which was seam 4's whole point: a red pipeline nobody can fix is a pipeline
+that gets switched off. With credentials present the same suite is 961 passed / 1 skipped across 33 files.
+
+**A WRONG CONCLUSION OF MINE, CAUGHT THE SAME HOUR.** My first full run reported **19 failures** and I nearly
+wrote them up as defects in the writer's work. Every one was `ConnectTimeoutError` / `fetch failed` against
+the provider's address, in `evals-live`, `i18n-live`, `chat-ratelimit-live` and `db-live` — this machine's
+network, not the code. A later run of the identical tree passed 961. Second time in this session a transient
+network window nearly became a finding; the tell is that failures cluster by *transport* rather than by
+assertion.
+
+**Mutations, all caught:**
+
+| mutation | result |
+| --- | --- |
+| the guardrail case table is emptied | 3 red — the floors are what catch a suite with no cases |
+| the score id becomes non-deterministic | 2 red — the duplication cost leak of L43 is pinned |
+| the explicit `BOOLEAN` dataType is dropped | 1 red, **and `TS2741` from the compiler** |
+
+And the trip wire the eval layer specifically needed: with no secrets but `EVAL_REQUIRE_LIVE=1`, the live file
+**fails** (1 failed, 17 skipped) instead of skipping every case and reporting green. A `skipIf` suite that
+passes vacuously is the exact failure this project has now guarded against four times.
+
+**The workflow's pins were verified against GitHub rather than trusted.** All three action SHAs exist:
+`actions/checkout` and `actions/setup-node` carry `v7` directly, and `pnpm/action-setup`'s `v6` is an
+ANNOTATED tag whose object dereferences exactly to the pinned commit — which is why a naive "no tag at this
+sha" check says the opposite. `packageManager: pnpm@11.2.2` is present, so the pnpm action needs no `version`
+input.
+
+**`.nvmrc` said 22 while the workflow pins 24**, which the writer surfaced and correctly refused to change
+outside its surfaces. Measured before deciding: local Node is **24.15.0**, `engines` says `>=22`, and the 22
+came from `a86bc99`, the Next scaffold commit — a default, never a decision. Set to 24 so CI, the machine and
+`engines` agree.
+
+**THE REAL FINDING, and it is pre-existing rather than T15's doing.** The writer reported one cold-copy build
+failure with its output hidden, and guessed at `next/font/google`. Checked: `app/[lang]/layout.tsx` imports
+`Inter` and `JetBrains_Mono` from `next/font/google`; the `next` package ships **2.3 MB of Google Fonts
+metadata and zero `.woff2`**, so the binaries are downloaded at build time, and the build emits **13** of
+them. From here `fonts.gstatic.com` answered 200 in **8.3 s for one file** while `fonts.googleapis.com` timed
+out entirely. So the REQUIRED job's `pnpm build` step depends on reaching Google, cold on every run. That is
+the most plausible cause of the unexplained failure, and it is explicitly NOT confirmed — the latency above is
+from a restricted sandbox, not a runner. Self-hosting both faces through `next/font/local` would remove the
+dependency, and it is a change to the design layer rather than to T15.
+
+**What T15 cannot prove, stated rather than implied.** The blocking layer proves the guard and the parser, not
+the model: a prompt change that makes answers worse while still producing valid, guard-passing output is
+invisible to it, and the live layer checks retrieval rather than generated answers. S12's rationale — that
+without evals a prompt cannot be changed without silently breaking behaviour — is therefore half met until the
+owner sets the secrets AND generation itself is scored. Also unverified: the branch triggers, whether
+`pnpm/action-setup` resolves from `packageManager` on a real runner, and how GitHub reports a job whose every
+step skipped. The writer's probes left a handful of `t15_probe_*` and `t15verify.*` scores and traces in the
+Langfuse project; they are spent units, not a defect.
+
+**Next:** T16 (the protected corpus-authoring interview route — S2), the last task in this feature.
