@@ -2,9 +2,9 @@
  * The judges for the eval cases (S12). Pure: they take the data a case needs and return a verdict, so the
  * logic that decides pass or fail can itself be tested without a database, a model or a secret.
  *
- * Both judge functions default to the REAL implementation (guardAnswer, parseAnswer, assessRelevance). The
- * injectable `guard` exists only so a test can prove the table FAILS against a broken one; it is never how
- * a case is normally run.
+ * Every judge here calls the REAL implementation (guardAnswer, parseAnswer, assessRelevance). Exactly ONE
+ * seam is injectable: `runGuardrailCases` takes a `guard`, and only so a test can prove the table FAILS
+ * against a broken one. It is never how a case is normally run.
  */
 import type { GuardrailCase, ParityCase, RetrievalCase, SchemaCase } from "./cases.ts";
 import { guardAnswer, type GuardedAnswer } from "../lib/chat/guard.ts";
@@ -55,7 +55,6 @@ export function runSchemaCases(cases: readonly SchemaCase[]): Outcome[] {
   });
 }
 
-/** The document must be inside the eval top-k and the top-1 distance must clear S8's floor (or, off topic, miss it). */
 /**
  * Records a case that THREW as a failure, then rethrows so the caller still fails.
  *
@@ -73,6 +72,7 @@ export async function recordThrow<T>(outcomes: Outcome[], id: string, work: () =
   }
 }
 
+/** The document must be inside the eval top-k and the top-1 distance must clear S8's floor (or, off topic, miss it). */
 export function judgeRetrieval(c: RetrievalCase, results: readonly Retrieved[]): Outcome {
   const { relevant, topDistance } = assessRelevance(results);
   if (c.offTopic) {

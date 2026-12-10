@@ -174,18 +174,31 @@ function scanTranscript(transcript: readonly InterviewTurn[], scan: InterviewDep
   );
 }
 
-const refusal = (hits: Refusal[]) =>
-  json(
+/**
+ * One builder, TWO situations that must not be described in the same words. A transcript hit means the owner's
+ * own text tripped the scan and the model was never called. An output hit means the model's question or draft
+ * did, so there is nothing of the owner's to rewrite and the model already ran. Saying "nothing was sent to
+ * the model" in that case misreports what happened, which a review caught because the tests pinned the status
+ * and the hit source but never the reason.
+ */
+const refusal = (hits: Refusal[]) => {
+  const fromOwner = hits.some((hit) => hit.source === "transcript");
+  return json(
     {
       status: "refused",
-      reason:
-        "The denylist matched. Nothing was sent to the model and nothing is emitted. Rewrite the flagged text " +
-        "(for example 'a top-5 Mexican bank') and send it again. The matched text is not repeated here.",
+      reason: fromOwner
+        ? "The denylist matched your own text. Nothing was sent to the model and nothing is emitted. Rewrite " +
+          "the flagged turn (for example 'a top-5 Mexican bank') and send it again. The matched text is not " +
+          "repeated here."
+        : "The denylist matched what the MODEL produced, not your text; the model ran and its output is " +
+          "discarded. Nothing is emitted. Send the same request again, or name the subject differently. The " +
+          "matched text is not repeated here.",
       hits,
       scan: { clean: false, limits: SCAN_LIMITS },
     },
     422,
   );
+};
 
 // ---------------------------------------------------------------------------------------------------------
 // The handler
@@ -233,7 +246,17 @@ export function createInterviewHandler(deps: InterviewDeps): (request: Request) 
     // 4. The model.
     try {
       if (mode === "ask") {
-        const question = await deps.askNext(transcript);
+        // A model that answers whitespace used to produce `status: "ok"` with an empty question: a success the
+        // owner cannot act on. The draft body has `min(1)`; the question had nothing.
+        //
+        // The TRIM belongs here, not only in the route that wires the real model. The first version of this
+        // guard tested `length === 0` and relied on `route.ts` having trimmed already -- so a whitespace-only
+        // answer walked straight through the handler, which is where the rule actually lives. A guard that
+        // depends on one caller tidying up first is not a guard; its own test caught it.
+        const question = (await deps.askNext(transcript)).trim();
+        if (question.length === 0) {
+          return json({ status: "model_unusable", reason: "The model returned an empty question. Ask again." }, 502);
+        }
         const hits = deps.scan(question).map((hit) => ({ source: "output" as const, ...hit }));
         if (hits.length > 0) return refusal(hits);
         return json({ status: "ok", mode, question, scan: { clean: true, limits: SCAN_LIMITS } }, 200);
