@@ -50,17 +50,19 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      # `secrets` is readable here (jobs.<id>.env) and `env` is readable in a step `if`; `secrets` is NOT
-      # readable in any `if`. So the secret is mapped to an env var, and the var is what the steps test.
-      DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
-      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
-      LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
     steps:
+      # The secrets are mapped STEP by step, not on the job. On the job they would be in the environment of
+      # every step, `pnpm install` included -- and an install runs dependency lifecycle scripts, which is the
+      # one step in this job that executes code nobody here wrote. Narrowing them is defense in depth and not a
+      # fixed exploit (R1-001 of the T15 review): the actions are SHA-pinned and `pull_request` is excluded.
+      # `secrets` is readable in a step's `env` but NOT in any `if`, while `env` IS readable in a step `if`.
+      # So the gate below turns "is the secret present" into a step OUTPUT, and that output is what gates the
+      # rest of the job.
       - name: Check for live-eval secrets
         id: gate
+        env:
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           if [ -n "$DATABASE_URL_UNPOOLED" ] && [ -n "$OPENROUTER_API_KEY" ]; then
             echo "live=true" >> "$GITHUB_OUTPUT"
@@ -82,6 +84,11 @@ jobs:
       - if: steps.gate.outputs.live == 'true'
         run: pnpm eval
         env:
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
           # The gate above proved both secrets are non-empty; this makes the test file prove it too, so a
           # mapping that breaks later fails the job instead of skipping every case and reporting green.
           EVAL_REQUIRE_LIVE: "1"
