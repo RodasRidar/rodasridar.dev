@@ -2176,3 +2176,59 @@ behind it. Two of those (the guarantee and the untestable guard) were introduced
 spot-checked and declared clean, and one was written by me while fixing another. A green suite and a parent
 spot check are not a substitute for the outside view; that is now observed twice in this feature, in T10 and
 here.
+
+---
+
+**L47 — T16's seams, and the deferred denylist item closed as far as it can honestly go (2026-12-09).**
+
+S2's corpus, frontmatter and `corpus:lint` were built in earlier tasks. What remains is the piece the owner
+asked for in his own words — *"Podemos generar material con una feature aparte donde me entrevistes para
+cargarlo en rag"* — the protected interview route. Six seams, decided before any of it is written.
+
+**0. First, the item deferred five times, because T16 is where it stops being deferrable.** The interview is
+the exact moment the owner types a bank's name, so the authoring-time scan has to be worth something before
+the route that depends on it exists. The committed denylist held only shapes (`Banco <Name>`,
+`Bank of <Name>`), and a test DOCUMENTED that a bare brand passes rather than fixing it. Measured: most of
+those brands are COMPOUNDS, which does give them a shape — `\b\p{Lu}\p{L}{2,}bank\b` catches `Scotiabank`,
+`Interbank` and `Citibank`; `\bBanc\p{L}{2,}\b` catches `Bancomer` and `Bancolombia`. Both were run against
+legitimate text BEFORE being added, because a false positive here censors the corpus: "the banking sector",
+"Mexico's banking sector", "Banking and fintech", "a bank transfer", "banca digital", "Banca" and a bare
+"Banco" are all still clean, and the first is a phrase a real answer already produced (L41).
+**What stays open is structurally unreachable, and the test now says that instead of listing it as pending
+work.** An acronym (`BBVA`, `HSBC`, `BCP`) cannot be told from any other acronym, and a contracted name
+(`Banorte`, `Itau`, `Davivienda`) from any other capitalised word — a rule loose enough for `Banorte` also
+catches `Banking`. Those belong to `denylist.local.json`, which is gitignored and therefore absent at runtime
+and in CI. So for them the ONLY guard is the authoring-time human review S2 requires, which is seam 4.
+
+**1. Protection is a shared secret, not an auth provider.** One user and a USD 0–5 ceiling; Clerk or Auth.js
+would cost more than the rest of the site. The secret is compared in constant time, and the route is INERT
+without it — **404, not 401**, when the variable is unset, because a 401 advertises that the route exists on a
+deployment that cannot use it. 401 only when the secret is configured and the request's is wrong or missing.
+Same configured-or-absent shape as `getBookingUrl()` in T13 and `getLangfuseConfig()` in T14.
+
+**2. It never touches the filesystem, and spec and build agree for once.** S2 is explicit that output is
+proposed and the owner commits, so nothing writes to `content/corpus/`. That is also a bundle requirement:
+`node:fs` in a runtime module made Turbopack trace the whole project into the server bundle (`2f49a07`). A
+route that cannot write is both what the spec asked for and what the bundler needs.
+
+**3. The scan runs before anything is emitted**, through `scanText` from `lib/corpus/denylist-rules.ts` — the
+filesystem-free half, which is exactly what it was split out for. A hit refuses the emission and names the
+rule and the line, never the matched text, which is already the convention everywhere else.
+
+**4. The scan's own limits are part of what the route returns.** A clean scan must never read as "no client
+names found", because for acronyms and contracted names the scan genuinely cannot tell. The route says which
+classes it checked and which it cannot, every time, so the owner reviews knowing that. This is the standing
+rule applied one level up: a guard that covers half must name the half, or its silence becomes a false
+assurance.
+
+**5. The interview is stateless.** The client sends the transcript so far; no table, no session store, nothing
+persisted. Cheaper, simpler, and there is no stored transcript of the owner's unsanitized answers to leak —
+which matters more here than anywhere else in this project, because those answers are the one place the real
+client names exist.
+
+**6. One model client.** `createChatProvider().chatModel(modelId)`, the same abstraction the chat route uses
+(S13). Volume is one user, so cost is noise, but a second client would be a second place for the model list to
+drift.
+
+**And a constraint on any UI.** If the route gets a page, the secret goes in a field held in memory, never in
+a query string and never baked into the page source: a secret in a URL ends up in history, logs and referrers.
