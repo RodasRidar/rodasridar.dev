@@ -222,7 +222,11 @@ describe("recording a run (S12)", () => {
   });
 
   it("names the GitHub run and attempt, and falls back to a local id", () => {
-    expect(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "2" })).toBe("gh-42-2");
+    // Every attempt of one workflow run shares the id ON PURPOSE, so a "Re-run jobs" click overwrites its own
+    // trace and scores instead of billing a second 18 units. This is the assertion that keeps the module's
+    // documented guarantee and the README's cost claim true.
+    expect(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "2" })).toBe("gh-42");
+    expect(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "7" })).toBe(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1" }));
     expect(currentRunId({})).toMatch(/^local-\d+$/);
   });
 });

@@ -94,7 +94,7 @@ Repository secrets for the live job (names only): `DATABASE_URL_UNPOOLED`, `OPEN
 
 **What this cannot prove.** The blocking layer proves the rules and the parser, not the model. A prompt change that makes the model worse while still producing valid, guard-passing output is invisible to it, and visible only to the live job, which checks retrieval and not generated answers. S12's rationale (change a prompt without silently breaking behaviour) is therefore only partly met until generation is evaluated too.
 
-**Score cost.** Scores cannot travel over OTLP (measured: the endpoint returns 200 and stores nothing), so they use `POST /api/public/scores`. One run is 1 trace + 1 observation + one score per live case, 18 units today (16 live cases) against the 50,000 a month Hobby allows. Score ids are derived from the run id; without an id every post would be stored again and billed again.
+**Score cost.** Scores cannot travel over OTLP (measured: the endpoint returns 200 and stores nothing), so they use `POST /api/public/scores`. One run is 1 trace + 1 observation + one score per live case, 18 units today (16 live cases) against the 50,000 a month Hobby allows. Score ids are derived from the run id; without an id every post would be stored again and billed again. The run id is one per GitHub workflow RUN and deliberately ignores the attempt number, so clicking "Re-run jobs" overwrites that run's trace and scores instead of buying a second 18 units. The trade is that Langfuse holds a run's latest verdict rather than the history of its attempts.
 
 ## Learn More
 
