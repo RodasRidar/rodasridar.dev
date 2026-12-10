@@ -2129,3 +2129,50 @@ happening. Declined: that job is not required, and a retry inside an eval suite 
 degradation behind a green check. A red job on a network window costs a re-run; a suite that quietly retries
 until the provider answers stops being evidence about the provider. The honest signal is the red job, and the
 re-run is now free in units, which is exactly what the first fix above bought.
+
+---
+
+**L46 — the second review approved the fixes and caught my own claim going past my own measurement (2026-12-09).**
+
+Lineage `review-e11b3577b864a355`, two lenses (risk, reliability), **approved, authority burned**, zero risk
+findings and four reliability ones. Two mattered, and the sharper of the two is against me.
+
+**R3-002, and this is the finding of the session.** The README sentence I wrote in L45 — while fixing the
+writer's false idempotency claim — said that a "Re-run jobs" click "overwrites that run's trace and scores
+instead of buying a second 18 units." **Nothing in the change proves that.** What L43 measured is that a post
+WITHOUT an `id` is stored twice. Stable ids are therefore proven to keep the STORED record from multiplying,
+and they say nothing about whether Langfuse charges a unit for ingesting a re-sent event under an existing id.
+The usage API does not expose it. So I corrected the writer's claim-beyond-evidence and committed my own
+version of the identical mistake in the same breath, one sentence later. The README now claims only the stored
+behaviour and says in those words that the billing was not measured.
+
+This is the third appearance of one failure class in this feature — T13's token check that looked up only the
+names it knew, L45's run id that promised an overwrite it did not perform, and now a cost claim resting on an
+unmeasured premise. The rule has to be stated as a habit rather than a lesson: **before writing a claim, name
+the measurement behind it; if there is none, the claim is the thing to cut, not the caveat.**
+
+**R3-001 — the new guard was not where anything could test it.** `recordThrow`, added in L45 to score a thrown
+case instead of dropping it, was defined INSIDE the live `describe`, which skips itself whenever the secrets
+are absent. So no blocking test could see it, and a refactor that made it swallow the error would have turned
+a red eval job green with the whole suite still passing. Exactly the shape of `ca786a5`, where deleting the
+`guardAnswer` call left everything green. Moved to `evals/run.ts`, which the deterministic layer imports, and
+given a test that pins all three of its behaviours. Proved by mutation: making it swallow the error goes red,
+and dropping the push goes red. The suite is now 962 tests.
+
+**R3-004** — the test's title still read "names the GitHub run and attempt" while its assertions proved the
+attempt is deliberately excluded, so a failure report would have described the opposite of the behaviour under
+test. Corrected.
+
+**R3-003, a suggestion recorded rather than fixed.** Sharing one id across attempts means an attempt that
+fails BEFORE the recording step leaves the previous attempt's verdict in place under that id, so Langfuse can
+show a stale pass for a run whose latest attempt failed. That is a real consequence of the trade and it is now
+written into the README beside the trade itself, because the alternative — a per-attempt id — is the cost leak
+L45 just closed.
+
+**What the two reviews cost and bought.** Five lens runs across two transactions, and between them: a false
+documented guarantee, a record that silently omitted errored cases, secrets in the environment of a dependency
+install, an untestable guard, a title that lied about its own test, and a cost claim with no measurement
+behind it. Two of those (the guarantee and the untestable guard) were introduced by code I had already
+spot-checked and declared clean, and one was written by me while fixing another. A green suite and a parent
+spot check are not a substitute for the outside view; that is now observed twice in this feature, in T10 and
+here.
