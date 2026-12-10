@@ -78,6 +78,24 @@ Requests refused before any work (a bad body, a bot, the rate limit) are not tra
 
 **The budget.** Hobby is free up to 50,000 units a month, and a unit is a trace or an observation (or a score). A traced request is one trace plus at most two observations, so 3 units, which is roughly 16,600 traced requests a month. Do not add an observation per retrieved chunk: on a five-chunk corpus that is 7 units a request and about 7,100 requests. What happens when the allowance runs out is not documented by Langfuse, so nothing here assumes it degrades gracefully. On Hobby, the 30-day figure is how far back the UI and API let you read; Langfuse's FAQ says older data is still stored and that nothing is deleted automatically without a retention policy.
 
+## Evals and CI
+
+`.github/workflows/ci.yml` has two jobs, and only one of them is allowed to block.
+
+**`verify` (required, no secrets).** Installs, runs `next typegen` (before `tsc`, because the generated route types live in the gitignored `.next/`), `tsc --noEmit`, lint, `pnpm vitest run`, `pnpm corpus:lint` and `pnpm build`. It is green on a repository with no secrets at all. The deterministic eval layer runs inside it (`tests/evals.test.ts`, cases in `evals/cases.ts`):
+
+- *Guardrails (S8):* fixed model outputs with their expected verdicts, run through the real output guard, including bypass attempts and answers that must pass untouched.
+- *Schema validity (S5):* recorded model outputs parsed with the real `answerSchema`, including every degraded path.
+- *Proof the evals can fail:* case counts are checked against a floor, every case is re-run with its expectation inverted and must then fail, and a guard that blocks nothing or everything must fail the table.
+
+**`evals` (live, secrets-gated, `pnpm eval`).** Retrieval correctness and EN/ES parity against the real table and embedding model. Cases assert the *document* (it must appear in the top 3 and the top-1 distance must sit under the S8 floor), never an ordered chunk-id list, so filling in the corpus does not break them. Without secrets the job reports a notice and skips every other step. With them, scores are written to Langfuse (`EVAL_RECORD_SCORES=1`, set by the workflow only; a local `pnpm eval` records nothing).
+
+Repository secrets for the live job (names only): `DATABASE_URL_UNPOOLED`, `OPENROUTER_API_KEY`, and optionally `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` (without all three the evals still run, nothing is recorded).
+
+**What this cannot prove.** The blocking layer proves the rules and the parser, not the model. A prompt change that makes the model worse while still producing valid, guard-passing output is invisible to it, and visible only to the live job, which checks retrieval and not generated answers. S12's rationale (change a prompt without silently breaking behaviour) is therefore only partly met until generation is evaluated too.
+
+**Score cost.** Scores cannot travel over OTLP (measured: the endpoint returns 200 and stores nothing), so they use `POST /api/public/scores`. One run is 1 trace + 1 observation + one score per live case, 18 units today (16 live cases) against the 50,000 a month Hobby allows. Score ids are derived from the run id; without an id every post would be stored again and billed again.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
