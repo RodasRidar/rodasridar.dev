@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GUARDRAIL_CASES, PARITY_CASES, RETRIEVAL_CASES, SCHEMA_CASES } from "../evals/cases.ts";
-import { judgeParity, judgeRetrieval, RETRIEVAL_EVAL_TOP_K, runGuardrailCases, runSchemaCases } from "../evals/run.ts";
+import { judgeParity, judgeRetrieval, type Outcome, recordThrow, RETRIEVAL_EVAL_TOP_K, runGuardrailCases, runSchemaCases } from "../evals/run.ts";
 import { loadCorpusChunks } from "../lib/corpus/corpus.ts";
 import { ANSWER_BLOCK_TYPES } from "../lib/chat/response.ts";
 import { RELEVANCE_MAX_TOP_DISTANCE } from "../lib/chat/relevance.ts";
@@ -221,10 +221,23 @@ describe("recording a run (S12)", () => {
     expect(seen[1]).toBe(seen[3]);
   });
 
-  it("names the GitHub run and attempt, and falls back to a local id", () => {
-    // Every attempt of one workflow run shares the id ON PURPOSE, so a "Re-run jobs" click overwrites its own
-    // trace and scores instead of billing a second 18 units. This is the assertion that keeps the module's
-    // documented guarantee and the README's cost claim true.
+  it("scores a case that threw as a failure, names the error, and still rethrows", async () => {
+    // The guard R3-001 asked for. Without it, a refactor that swallowed the error would turn a red eval job
+    // green and no test would notice, because the helper used to live inside a describe that skips itself.
+    const outcomes: Outcome[] = [];
+    await expect(recordThrow(outcomes, "case-1", async () => { throw new TypeError("fetch failed"); })).rejects.toThrow("fetch failed");
+    expect(outcomes).toEqual([{ id: "case-1", pass: false, detail: "errored: TypeError" }]);
+    // The message can carry a URL or a connection string, so only the name is recorded.
+    expect(outcomes[0]!.detail).not.toContain("fetch failed");
+    // A case that resolves is left entirely alone: the caller pushes its real verdict.
+    expect(await recordThrow(outcomes, "case-2", async () => "ok")).toBe("ok");
+    expect(outcomes).toHaveLength(1);
+  });
+
+  it("names the GitHub run and deliberately NOT the attempt, and falls back to a local id", () => {
+    // Every attempt of one workflow run shares the id ON PURPOSE, so a "Re-run jobs" click rewrites its own
+    // trace and scores under the same ids instead of storing a second set. What that costs in billed units is
+    // NOT asserted here and is not claimed anywhere: see the README.
     expect(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "2" })).toBe("gh-42");
     expect(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "7" })).toBe(currentRunId({ GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1" }));
     expect(currentRunId({})).toMatch(/^local-\d+$/);
