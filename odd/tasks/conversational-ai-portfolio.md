@@ -2083,3 +2083,49 @@ step skipped. The writer's probes left a handful of `t15_probe_*` and `t15verify
 Langfuse project; they are spent units, not a defect.
 
 **Next:** T16 (the protected corpus-authoring interview route — S2), the last task in this feature.
+
+---
+
+**L45 — the three-lens review approved T15 and still found a documented guarantee that was false (2026-12-09).**
+
+Lineage `review-9160adc6eeec9a8a`, risk `high` (the assessment's own evidence: "shell scripting in
+.github/workflows/ci.yml", which matches T15's `Risk: item 5`), consent granted by the owner, three lenses
+captured concurrently, **state `approved`, authority burned**. Six advisory findings, none blocking, and
+**two of them are real defects that 961 passing tests and my own spot check both missed.** Worth recording
+precisely, because the pattern is now established: in T10 a review found three real defects after a clean spot
+check, and the same thing happened here.
+
+**R3/R4 — the run id promised idempotency it did not deliver, and BOTH the reliability and resilience lenses
+caught it independently.** `evals/live.ts` built its run id as `gh-<RUN_ID>-<RUN_ATTEMPT>`, while its own
+header comment claimed "a CI re-run attempt of the same run then overwrites its own trace and scores instead
+of buying a second set." False: a different attempt number is a different run id, so a different trace id and
+sixteen different score ids, so **a fresh 18 units every time someone clicks "Re-run jobs"** — precisely the
+cost leak L43 exists to prevent, reintroduced one level up. And a test pinned `gh-42-2`, so the suite was
+*defending* the behaviour that contradicted the comment. This is the same failure class as T13's deleted token
+check and L41's `trace` field: **a claim that the code does not keep is worse than no claim, because it stops
+anyone from writing the real one.** Fixed by making the claim true rather than by softening it — attempts now
+share one id, with the cost stated (Langfuse holds a run's latest verdict, not its attempt history) — and the
+test now asserts that two attempts of one run map to the same id.
+
+**R3/R4 — a thrown case was dropped from the record instead of scored, also caught by two lenses.**
+`outcomes.push(outcome)` ran only after `retrieve()` resolved, so a case that THREW never reached it: the run
+posted to Langfuse omitted it entirely rather than scoring it 0, and its `passed/N` summary undercounted N.
+CI still went red through the case-count test, so the job was correct while **the observability record
+misreported the run.** The failures this suite actually hit were exactly that shape — the nineteen
+`ConnectTimeoutError`s of L44 were every one of them a throw from `retrieve()`, not a false verdict, which is
+how a finding and my own measurement turned out to be the same event seen from two sides. Fixed with a
+`recordThrow` helper that scores the case 0 with the error named and rethrows, so the job still fails.
+
+**R1-001 — the secrets were wider than the steps that needed them.** The live job mapped all five secrets at
+JOB level, putting them in the environment of every step, `pnpm install --frozen-lockfile` included — and an
+install is the one step in that job that executes code nobody here wrote, through dependency lifecycle
+scripts. Not a demonstrated exploit (the actions are SHA-pinned and `pull_request` is excluded), but narrowing
+it costs nothing: the two secrets the gate tests go on the gate step, the five the suite needs go on the eval
+step, and nothing reaches the install.
+
+**One suggestion deliberately NOT taken, with the reason.** R4 proposed a bounded retry around `retrieve()`,
+because transient transport windows will turn the live job red with no regression present — which L44 measured
+happening. Declined: that job is not required, and a retry inside an eval suite would hide a real provider
+degradation behind a green check. A red job on a network window costs a re-run; a suite that quietly retries
+until the provider answers stops being evidence about the provider. The honest signal is the red job, and the
+re-run is now free in units, which is exactly what the first fix above bought.
