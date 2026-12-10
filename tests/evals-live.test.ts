@@ -48,15 +48,35 @@ describe.skipIf(!live)("live evals: retrieval correctness (S3) and bilingual par
     console.log(`[evals-live] recorded ${outcomes.length} scores: trace ${result.traceSent ? "sent" : "NOT sent"}, scores ${result.scoresSent ? "sent" : "NOT sent"}`);
   });
 
+  /** Scores a thrown case 0 with the error named, then rethrows so the job still goes red. */
+  async function recordThrow<T>(id: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      outcomes.push({ id, pass: false, detail: `errored: ${error instanceof Error ? error.name : "unknown"}` });
+      throw error;
+    }
+  }
+
+  /**
+   * A case that THROWS is recorded as a failure before the throw propagates. Without this, `outcomes.push` is
+   * never reached, so the run posted to Langfuse omits the case entirely rather than scoring it 0, and its
+   * `passed/N` summary undercounts N -- the record misreports a run that CI correctly failed. The failures this
+   * suite actually hit were exactly this shape: nineteen `ConnectTimeoutError`s in one run, every one of them a
+   * throw from `retrieve()` rather than a false verdict.
+   */
   it.each(RETRIEVAL_CASES)("retrieval: $id", async (c) => {
-    const results = await retrieve(client, c.question, { topK: RETRIEVAL_EVAL_TOP_K });
+    const results = await recordThrow(c.id, () => retrieve(client, c.question, { topK: RETRIEVAL_EVAL_TOP_K }));
     const outcome = judgeRetrieval(c, results);
     outcomes.push(outcome);
     expect(outcome.pass, outcome.detail).toBe(true);
   }, 60_000);
 
   it.each(PARITY_CASES)("parity: $id", async (c) => {
-    const [en, es] = [await retrieve(client, c.en, { topK: RETRIEVAL_EVAL_TOP_K }), await retrieve(client, c.es, { topK: RETRIEVAL_EVAL_TOP_K })];
+    const [en, es] = await recordThrow(c.id, async () => [
+      await retrieve(client, c.en, { topK: RETRIEVAL_EVAL_TOP_K }),
+      await retrieve(client, c.es, { topK: RETRIEVAL_EVAL_TOP_K }),
+    ] as const);
     const outcome = judgeParity(c, en, es);
     outcomes.push(outcome);
     expect(outcome.pass, outcome.detail).toBe(true);
