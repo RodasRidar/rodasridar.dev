@@ -1971,3 +1971,42 @@ guard-passing output is invisible to the layer that blocks merges, and visible o
 must give secrets to. S12's rationale — that without evals a prompt cannot be changed without silently
 breaking behaviour — is therefore only half satisfied until those secrets exist. That is a limit of the
 split, not a defect in it.
+
+---
+
+**L43 — Langfuse scores need a second HTTP path, and omitting one optional field quietly doubles the bill (2026-12-09).**
+
+T15's open question from L42 seam 5 — can a score ride on the OTLP endpoint, or does it need its own API —
+is settled, by reading the docs and then probing the live service with the owner's credentials:
+
+- **A score cannot go through OTLP.** No score attribute key is documented and the OpenTelemetry mapping
+  tables list none. The second path is genuinely required, so it is a recorded finding rather than a
+  convenience: `POST <base>/api/public/scores`.
+- **It needs no new configuration.** The documented auth is `Authorization: Bearer <secret key>` plus a
+  `langfuse-project-id` header, which would have meant a fourth environment variable for the owner to set.
+  Measured: **HTTP Basic with the same `publicKey:secretKey` pair and no project-id header is accepted**, and
+  so is Bearer without the header. So `getLangfuseConfig()` is unchanged and nothing new is asked of him. The
+  documented shape was more demanding than the real one, which is only discoverable by trying it.
+- It answers **202 Accepted** with `{"message":"Accepted"}` — neither 200 nor 204, so `res.ok` is the right
+  check and an equality test on 200 is not. The body is a JSON ARRAY even for one score.
+- Fields: `id` (optional idempotency key), `traceId`, `observationId` (which also requires `traceId`),
+  `sessionId`, `name`, `value`, `dataType`, `comment`, `configId`. `dataType` is `NUMERIC` | `CATEGORICAL` |
+  `BOOLEAN` | `TEXT`; **a BOOLEAN must be the float 1 or 0 AND carry its `dataType` explicitly**, because a
+  bare numeric value is inferred as NUMERIC. A pass/fail eval is therefore not a `true`.
+
+**THE FINDING WORTH THE PROBE, because it is a cost leak rather than a crash.** `id` is documented as
+optional. Posting the same score object twice without one stored **TWO scores**. Units are traces plus
+observations plus SCORES against a 50,000/month allowance (L39), so an eval suite re-running in CI with no
+deterministic `id` multiplies its score count on every single run — a suite that silently gets more
+expensive the more it is used, with nothing failing and nothing to notice until the allowance is gone. The
+runner derives a stable id per case per run for exactly this reason.
+
+Two things deliberately not used. The legacy Ingestion API was **sunset on Langfuse Cloud on 2026-11-16**,
+already past, so `/api/public/ingestion` is never posted to. And Langfuse's own LLM-as-judge evaluators are
+offered on Hobby but create traces, observations AND scores that all count against the 50k; S12 asks for this
+project's own suite, so they stay off.
+
+Read-back for verification is `GET <base>/api/public/v3/scores?name=<name>`, and its default field set does
+NOT include `traceId` — `fields=details,subject` is needed to see what a score is attached to. The v2 score
+reads are deprecated. That is the third Langfuse endpoint in two tasks whose shape differs from the obvious
+guess, after the removed `GET /api/public/traces` and the read-back field names in L41.
