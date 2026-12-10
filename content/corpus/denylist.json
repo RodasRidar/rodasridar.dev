@@ -10,6 +10,8 @@
     { "name": "currency-code-after-amount", "pattern": "\\d\\s?(USD|EUR|GBP|MXN|PEN|CAD|ARS|COP|CLP|BRL)\\b", "flags": "u" },
     { "name": "k-figure", "pattern": "\\b\\d+(\\.\\d+)?\\s?k\\b", "flags": "iu" },
     { "name": "banco-shape", "pattern": "\\bBancos?\\s+(de\\s+)?\\p{Lu}\\p{L}+", "flags": "u" },
-    { "name": "bank-of-shape", "pattern": "\\bBank\\s+of\\s+\\p{Lu}\\p{L}+", "flags": "u" }
+    { "name": "bank-of-shape", "pattern": "\\bBank\\s+of\\s+\\p{Lu}\\p{L}+", "flags": "u" },
+    { "name": "bank-brand-suffix", "pattern": "\\b\\p{Lu}\\p{L}{2,}bank\\b", "flags": "iu" },
+    { "name": "bank-brand-banc-prefix", "pattern": "\\bBanc\\p{L}{2,}\\b", "flags": "u" }
   ]
 }

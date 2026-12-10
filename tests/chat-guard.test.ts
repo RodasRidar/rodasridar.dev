@@ -121,10 +121,30 @@ describe("recorded limitations of the committed list (owner to decide)", () => {
     expect(out.rules).toContain("k-figure");
   });
 
-  // KNOWN HOLE, not a fix: the committed patterns are shapes (Banco <Name>, Bank of <Name>). A bare
-  // single-token brand matches none of them, and the specific-term layer (denylist.local.json) is gitignored
-  // so it is absent at runtime. Until a runtime-available term list exists these pass through.
-  it.each(["Scotiabank", "BBVA", "Interbank", "Bancomer"])("known hole: bare brand %s passes through", (brand) => {
+  /**
+   * The hole this used to document is now PARTLY closed, and the part that remains open cannot be closed the
+   * same way (T16). A single-token brand has no shape, so it was unreachable by structural rules -- except
+   * where the brand is a COMPOUND, which most of them are: `Scotiabank` is a word plus "bank", `Bancomer` is
+   * "Banc" plus a word. Two rules catch that morphology. Measured against legitimate text before being added,
+   * because a false positive here censors the corpus: "the banking sector", "Mexico's banking sector",
+   * "Banking and fintech", "a bank transfer", "banca digital", "Banca" and a bare "Banco" are all still clean,
+   * and "Mexico's banking sector" is a phrase a real answer already produces (L41).
+   */
+  it.each(["Scotiabank", "Interbank", "Citibank", "Bancomer", "Bancolombia"])("compound brand %s is now blocked", (brand) => {
+    const out = guardAnswer(answerOf(textBlock(`He built the payments platform at ${brand}.`)));
+    expect(out.blocked).toBe(true);
+  });
+
+  /**
+   * WHAT REMAINS OPEN, and why no rule is coming for it. An ACRONYM (`BBVA`, `HSBC`, `BCP`) is
+   * indistinguishable from any other capitalised acronym, and a contracted name (`Banorte`, `Itau`,
+   * `Davivienda`) from any other capitalised word: `\bBan\p{L}{3,}` would catch `Banorte` and also `Banking`,
+   * which the corpus legitimately says. So these stay for the specific-term layer in denylist.local.json,
+   * which is gitignored and therefore absent at runtime and in CI. The only guard for them is the
+   * authoring-time human review that S2 requires, and T16's interview route says so in its own output rather
+   * than letting the owner assume the scan covered it. This test exists so that stays measured, not assumed.
+   */
+  it.each(["BBVA", "HSBC", "Banorte", "Davivienda"])("still open, structurally unreachable: %s passes", (brand) => {
     const out = guardAnswer(answerOf(textBlock(`He built the payments platform at ${brand}.`)));
     expect(out.blocked).toBe(false);
   });
