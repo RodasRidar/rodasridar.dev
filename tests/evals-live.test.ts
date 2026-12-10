@@ -2,7 +2,7 @@ import { Client } from "@neondatabase/serverless";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PARITY_CASES, RETRIEVAL_CASES } from "../evals/cases.ts";
 import { currentRunId, recordRun } from "../evals/live.ts";
-import { judgeParity, judgeRetrieval, RETRIEVAL_EVAL_TOP_K, type Outcome } from "../evals/run.ts";
+import { judgeParity, judgeRetrieval, recordThrow, RETRIEVAL_EVAL_TOP_K, type Outcome } from "../evals/run.ts";
 import { loadLocalEnv } from "../lib/db/local-env.ts";
 import { retrieve } from "../lib/db/retrieve.ts";
 import { getLangfuseConfig } from "../lib/telemetry/langfuse.ts";
@@ -48,16 +48,6 @@ describe.skipIf(!live)("live evals: retrieval correctness (S3) and bilingual par
     console.log(`[evals-live] recorded ${outcomes.length} scores: trace ${result.traceSent ? "sent" : "NOT sent"}, scores ${result.scoresSent ? "sent" : "NOT sent"}`);
   });
 
-  /** Scores a thrown case 0 with the error named, then rethrows so the job still goes red. */
-  async function recordThrow<T>(id: string, work: () => Promise<T>): Promise<T> {
-    try {
-      return await work();
-    } catch (error) {
-      outcomes.push({ id, pass: false, detail: `errored: ${error instanceof Error ? error.name : "unknown"}` });
-      throw error;
-    }
-  }
-
   /**
    * A case that THROWS is recorded as a failure before the throw propagates. Without this, `outcomes.push` is
    * never reached, so the run posted to Langfuse omits the case entirely rather than scoring it 0, and its
@@ -66,14 +56,14 @@ describe.skipIf(!live)("live evals: retrieval correctness (S3) and bilingual par
    * throw from `retrieve()` rather than a false verdict.
    */
   it.each(RETRIEVAL_CASES)("retrieval: $id", async (c) => {
-    const results = await recordThrow(c.id, () => retrieve(client, c.question, { topK: RETRIEVAL_EVAL_TOP_K }));
+    const results = await recordThrow(outcomes, c.id, () => retrieve(client, c.question, { topK: RETRIEVAL_EVAL_TOP_K }));
     const outcome = judgeRetrieval(c, results);
     outcomes.push(outcome);
     expect(outcome.pass, outcome.detail).toBe(true);
   }, 60_000);
 
   it.each(PARITY_CASES)("parity: $id", async (c) => {
-    const [en, es] = await recordThrow(c.id, async () => [
+    const [en, es] = await recordThrow(outcomes, c.id, async () => [
       await retrieve(client, c.en, { topK: RETRIEVAL_EVAL_TOP_K }),
       await retrieve(client, c.es, { topK: RETRIEVAL_EVAL_TOP_K }),
     ] as const);
