@@ -1,0 +1,88 @@
+# S12: the suite runs in CI and fails the build on regression, in two jobs that are NOT interchangeable.
+#
+#   verify  needs NO secrets. It is the required check and must be green on a repository that has none.
+#   evals   runs the live layer. It needs secrets, so it skips itself cleanly when they are absent.
+#
+# Action versions are pinned to a full commit SHA (the tag is in the comment) so a moved tag cannot change what
+# runs here. Node and pnpm are pinned to what the project uses: pnpm comes from `packageManager` in package.json.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # `.next/` is gitignored, and `tsc` fails on a cold checkout without it: LayoutProps and PageProps are
+      # generated into `.next/types/`. Typegen takes under a second; a full build is not needed to typecheck.
+      # It MUST run before tsc.
+      - run: npx next typegen
+      # Vitest does not type-check. Making `trace` optional in ChatHandlerDeps is caught only by the compiler.
+      - run: npx tsc --noEmit
+      - run: pnpm lint
+      # Includes the deterministic eval layer (tests/evals.test.ts); the live files skip without secrets.
+      - run: pnpm vitest run
+      - run: pnpm corpus:lint
+      - run: pnpm build
+
+  evals:
+    # Never on pull_request: a fork's PR gets no secrets anyway, and a same-repo PR is already covered by the
+    # push that created it. Job-level `if` cannot read `secrets` or `env`, so the gate on the secrets themselves
+    # is at step level below.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # `secrets` is readable here (jobs.<id>.env) and `env` is readable in a step `if`; `secrets` is NOT
+      # readable in any `if`. So the secret is mapped to an env var, and the var is what the steps test.
+      DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+    steps:
+      - name: Check for live-eval secrets
+        id: gate
+        run: |
+          if [ -n "$DATABASE_URL_UNPOOLED" ] && [ -n "$OPENROUTER_API_KEY" ]; then
+            echo "live=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "live=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Live evals skipped::DATABASE_URL_UNPOOLED and/or OPENROUTER_API_KEY are not configured as repository secrets, so no retrieval or parity eval ran."
+          fi
+      - if: steps.gate.outputs.live == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - if: steps.gate.outputs.live == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - if: steps.gate.outputs.live == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: steps.gate.outputs.live == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.gate.outputs.live == 'true'
+        run: pnpm eval
+        env:
+          # The gate above proved both secrets are non-empty; this makes the test file prove it too, so a
+          # mapping that breaks later fails the job instead of skipping every case and reporting green.
+          EVAL_REQUIRE_LIVE: "1"
+          EVAL_RECORD_SCORES: "1"
