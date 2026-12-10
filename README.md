@@ -33,6 +33,7 @@ Names only; never commit values. Set them in a local `.env.local` (not tracked) 
 - `LANGFUSE_SECRET_KEY`: Langfuse secret key for tracing. Server-only.
 - `LANGFUSE_BASE_URL`: `https:` host of your Langfuse region (EU, US or Japan). Required and deliberately not defaulted, so the region is your choice and not an accident. Telemetry is on only when all three variables are set; otherwise it is silently off.
 - `BOOKING_URL`: `https:` address of the booking page. Server-only (no `NEXT_PUBLIC_` prefix): visitors are sent through `/go/book`, so the provider's address never reaches the browser. When unset or not a valid `https:` URL, `/go/book` is a 404 and the booking button does not render.
+- `CORPUS_INTERVIEW_SECRET`: shared secret for `POST /api/corpus/interview`, the corpus-authoring interview. Server-only. Sent in the `x-corpus-secret` request header (never a query string) and compared in constant time. When unset the route answers 404, as if it did not exist; when set and the request's secret is wrong or missing it answers 401. The route only proposes markdown and writes nothing: read it, save it under `content/corpus/` yourself and run `pnpm corpus:lint`. Every response says which denylist classes were checked and which cannot be (acronym and contracted bank names, and the gitignored specific-term list), so a clean scan is never a statement that no client name is present.
 
 ## The booking funnel: what each step measures, and what it cannot
 
