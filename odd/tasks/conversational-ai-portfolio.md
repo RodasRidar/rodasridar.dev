@@ -1914,3 +1914,60 @@ every chat request with an error and traces nothing.
 
 **Next:** T15 (eval suite in CI — S12), which records scores to this same Langfuse surface and should run
 `tsc` as well as the suite, for the reason above.
+
+---
+
+**L42 — T15's five seams, and the contradiction inside S12 that has to be resolved before anything is written (2026-12-09).**
+
+S12 asks for a suite that "runs in CI" and "fails the build on regression", with cases covering retrieval,
+guardrails, bilingual parity and schema validity, and scores recorded to Langfuse. Two of those pull in
+opposite directions and the tension has to be settled in the design rather than discovered in a red pipeline:
+**an eval that calls a language model cannot reliably fail a build.** A non-deterministic case that blocks
+merges becomes a case someone disables, and this feature already spent a session chasing one flaky live test
+(L41's second premise). So T15 splits the suite rather than pretending.
+
+1. **Two layers, with only one of them allowed to block.** DETERMINISTIC evals call nothing over the network
+   and need no secret: guardrail adherence (S8) as a table of fixed inputs with their expected verdicts, and
+   schema validity (S5) as recorded model outputs parsed against `answerSchema`, the degraded path included.
+   These are pure functions, they run on every push, and they fail the build. LIVE evals need
+   `DATABASE_URL` and `OPENROUTER_API_KEY`: retrieval correctness and bilingual parity. They gate themselves
+   with `skipIf` exactly as `tests/db-live.test.ts` and `tests/i18n-live.test.ts` already do, and they block
+   only in a job that actually holds the secrets.
+
+2. **Retrieval cases assert the DOCUMENT, never the ordered chunk-id list.** The corpus is a deliberately
+   partial five-chunk fixture and the owner still owes the CV and the repository READMEs, so every id and
+   distance in this repository is a fixture of a table that is about to change (L18, L35). An eval pinning
+   `["experience#_intro", "hermes#_intro", …]` breaks on the first corpus edit, and an eval that must be
+   rewritten whenever the data changes is an eval that gets deleted. Each case instead says: this question
+   must retrieve a chunk from THIS document inside the top-k, and the top-1 distance must sit under S8's
+   floor. That survives the corpus being filled in and still catches a real regression.
+
+3. **`tsc` belongs in CI, and `next typegen` has to run before it.** Measured rather than assumed: with
+   `.next/` moved aside — which is the state of a cold checkout, since it is gitignored — `npx tsc --noEmit`
+   fails with three `TS2304: Cannot find name 'LayoutProps' / 'PageProps'` errors, because those types are
+   generated into `.next/types/`. `next typegen` alone fixes it in **0.32 s** and a full `next build` is not
+   needed for the typecheck job. And `tsc` must be there at all for a reason L41 found the hard way: making
+   `trace` optional is caught by the COMPILER (`TS2722`) while all 917 tests stay green, because Vitest does
+   not type-check. A pipeline that runs only the suite would not notice that convention being weakened.
+
+4. **The workflow has to be green on a repository with no secrets.** Nothing is pushed yet and the GitHub
+   secrets do not exist, so the very first push of a workflow that requires them is red — and a red pipeline
+   nobody can fix is a pipeline that gets switched off. The required job therefore uses no secrets at all.
+   Exactly how a job skips cleanly when a secret is absent is to be VERIFIED against GitHub's own behaviour,
+   not guessed: secrets are not available in every `if` context. Same rule as `connection()` in T13 and
+   `after()` in T14 — the framework's behaviour gets measured.
+
+5. **Scores reuse T14's emitter and its config; there is no second HTTP path invented.** One builder, as S6
+   requires. Whether Langfuse's OTLP endpoint can carry a score at all, or whether scores need their own API,
+   is an open question to be settled by reading the docs and probing the live service — if a second path
+   turns out to be genuinely required, that gets recorded as a finding rather than slipped in. The cost is
+   real and bounded by L39's arithmetic: units are traces plus observations plus SCORES, so a suite of N
+   cases spends roughly N traces and N scores per run out of the 50,000 monthly allowance. Scores are
+   recorded from the live job only, never from the deterministic one that runs on every push.
+
+**What this cannot do, said now rather than discovered later.** Guardrail and schema evals prove the rules
+and the parser, not the model: a prompt change that makes the model worse while still producing valid,
+guard-passing output is invisible to the layer that blocks merges, and visible only to the live job the owner
+must give secrets to. S12's rationale — that without evals a prompt cannot be changed without silently
+breaking behaviour — is therefore only half satisfied until those secrets exist. That is a limit of the
+split, not a defect in it.
