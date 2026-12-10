@@ -10,9 +10,16 @@
  * number is a different run id, hence a different trace id and a different id for all sixteen scores, hence a
  * fresh 18 units every time someone clicks "Re-run jobs". Two independent review lenses caught the claim and
  * the code disagreeing (R3/R4 of T15). The claim is the one worth keeping: a re-run evaluates the same commit,
- * so it overwrites its own record, and the arithmetic in `lib/telemetry/score.ts` stays true no matter how many
- * times a flaky network forces a re-run. The cost of that choice, stated: attempt 1's failure is overwritten by
- * attempt 2's pass, so Langfuse holds the latest verdict for a run rather than its history.
+ * so it overwrites its own STORED record however many times a flaky network forces a re-run. What that saves
+ * in billed units is not claimed, here or in `lib/telemetry/score.ts`: it was never measured. The cost of the
+ * choice, stated: attempt 1's failure is overwritten by attempt 2's pass, so Langfuse holds the latest verdict
+ * for a run rather than its history.
+ *
+ * The record below is SHAPED like a chat request because `buildTrace` takes that shape; it is not one. The
+ * placeholder fields say so: `outcome: "scripted"` and `source: "eval"` mark its origin, `modelId: "none"`
+ * because a run spans several models, `totalMs: 1` because the run's real duration is not what this trace
+ * measures, and no chunks because retrieval happens per case, not per run. The two span ids produce TWO
+ * observations, measured, which is where the 19 units in `score.ts` come from.
  */
 import { createHash } from "node:crypto";
 import { sendTrace, type LangfuseConfig } from "../lib/telemetry/langfuse.ts";

@@ -76,6 +76,45 @@ describe("the real route wiring", () => {
   });
 });
 
+describe("a refusal says WHICH side tripped the scan, and an unusable answer is not a success", () => {
+  /**
+   * One builder serves two situations, and a review caught it describing both in the words of the first: a
+   * transcript hit means the owner's text tripped the scan and the model never ran, while an output hit means
+   * the MODEL produced the match, so there is nothing of the owner's to rewrite. The tests had pinned the
+   * status and the hit source but never the reason, so the mismatch was unproved in either direction.
+   */
+  it("tells the owner it was THEIR text, and that the model never ran", async () => {
+    const { handler, calls } = makeHandler();
+    const body = await (await handler(post({ mode: "draft", transcript: [owner(`Built it at ${BANK}.`)] }))).json();
+    expect(body.reason).toContain("your own text");
+    expect(body.reason).toContain("Nothing was sent to the model");
+    expect(calls.draftDocument).toBe(0);
+  });
+
+  it("tells the owner it was the MODEL, and does not ask them to rewrite anything", async () => {
+    const { handler } = makeHandler({ askNext: async () => `Did you work at ${BANK}?` });
+    const response = await handler(post({ mode: "ask", transcript: [owner("Ask me something.")] }));
+    expect(response.status).toBe(422);
+    const body = await response.json();
+    expect(body.reason).toContain("what the MODEL produced");
+    expect(body.reason).not.toContain("Nothing was sent to the model");
+    expect(body.reason).not.toContain("your own text");
+    // The model DID run, which is the fact the old single reason denied. The injected `askNext` replaces the
+    // counting stub, so the proof is the hit's own source: the scan saw that text only because the model made it.
+    expect(body.hits).toEqual([{ source: "output", rule: "bank-brand-suffix", layer: "committed", line: 1 }]);
+    expect(JSON.stringify(body)).not.toContain(BANK);
+  });
+
+  it.each(["", "   ", "\n\t "])("answers 502, not a 200 with nothing in it, when the model returns %j", async (empty) => {
+    const { handler } = makeHandler({ askNext: async () => empty });
+    const response = await handler(post({ mode: "ask", transcript: [] }));
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.status).toBe("model_unusable");
+    expect(body.question).toBeUndefined();
+  });
+});
+
 describe("the 400 says WHICH field is wrong", () => {
   it("names a mistyped key instead of answering \"body\"", async () => {
     const { handler, calls } = makeHandler();
@@ -257,7 +296,7 @@ describe("statelessness and bundle safety", () => {
     expect(route).not.toMatch(/^export\s+const\s+(dynamic|runtime)\b/m);
   });
 
-  it("rejects an oversized or malformed body with 400", async () => {
+  it("rejects a malformed body with 400", async () => {
     const { handler } = makeHandler();
     expect((await handler(post({ mode: "nope", transcript: [] }))).status).toBe(400);
     expect((await handler(post({ mode: "draft", transcript: [] }))).status).toBe(400);
