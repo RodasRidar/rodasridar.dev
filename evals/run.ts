@@ -56,6 +56,23 @@ export function runSchemaCases(cases: readonly SchemaCase[]): Outcome[] {
 }
 
 /** The document must be inside the eval top-k and the top-1 distance must clear S8's floor (or, off topic, miss it). */
+/**
+ * Records a case that THREW as a failure, then rethrows so the caller still fails.
+ *
+ * This lives here, in the module the deterministic layer imports, rather than inside the live test's
+ * `describe`. There it was skipped whenever the secrets were absent, so no blocking test could see it, and a
+ * refactor that made it swallow the error would have turned a red job green with nothing failing (R3-001 of
+ * T15's second review). The error NAME only: a message can carry a URL or a connection string.
+ */
+export async function recordThrow<T>(outcomes: Outcome[], id: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    outcomes.push({ id, pass: false, detail: `errored: ${error instanceof Error ? error.name : "unknown"}` });
+    throw error;
+  }
+}
+
 export function judgeRetrieval(c: RetrievalCase, results: readonly Retrieved[]): Outcome {
   const { relevant, topDistance } = assessRelevance(results);
   if (c.offTopic) {
