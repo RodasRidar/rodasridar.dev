@@ -236,7 +236,7 @@ Langfuse. `.github/workflows/ci.yml` runs `verify` (no secrets, required) and `e
 `pull_request`). Verified independently by the parent: **907 passed / 55 skipped with no credentials anywhere**,
 961 / 1 with them. Three mutations caught, one of them only by the compiler. `Risk: item 5 (a new CI workflow;
 the required job uses no secrets and the live job cannot be reached by a fork's pull request)`. |
-| T16 | S2 | inline | pending | Protected corpus-authoring interview route |
+| T16 | S2 | delegated: 1 writer (Sonnet), seams decided inline, spot check inline | done | `POST /api/corpus/interview`, two modes: `ask` returns the next question, `draft` returns a document the owner reads and commits. Inert without its secret (404, not 401), both sides hashed before `timingSafeEqual`, no filesystem at runtime, frontmatter validated with the linter's OWN schema, and the denylist run before the model sees anything and again over the whole emitted file. Every response carries what the scan cannot check. Verified by the parent against the REAL free model, which the writer could not do: `ask` 200 with a real question, `draft` 200 through `Output.object` with valid frontmatter. 997 passed / 1 skipped, `tsc` clean, build shows `ƒ /api/corpus/interview`. `Risk: item 2 (a new authentication boundary; it is a shared secret on an owner-only route, inert where unset, and no existing guard was touched)`. |
 
 Route is recorded as `inline` by default. A task is re-routed to a delegated writer only when a named trigger holds; the trigger is recorded here when it does.
 
@@ -2232,3 +2232,56 @@ drift.
 
 **And a constraint on any UI.** If the route gets a page, the secret goes in a field held in memory, never in
 a query string and never baked into the page source: a secret in a URL ends up in history, logs and referrers.
+
+---
+
+**L48 — T16 closed, and the one claim the writer could not check (2026-12-09).**
+
+The route exists and does what S2 asked. All six seams of L47 survived implementation; the two that mattered
+most are the 404-not-401 inertness and the limits block, and both are pinned by tests that run the REAL `POST`
+export rather than a stub.
+
+**What the writer measured: 28 tests, RED first at `18 failed | 10 passed`, every failure a real assertion.**
+Seven mutations, each reverted and diffed back to empty: deleting the 404 turns 4 red, neutralising the 401
+turns 2, forcing `secretsMatch` true turns 3, deleting the transcript scan 4, deleting the output scans 3,
+emptying the limits 3, and taking `lang` from the model instead of forcing `en` turns 7.
+
+**What the writer did NOT measure, and said so, which is why it got checked.** Two things.
+
+**First, the mutation it wrote and never ran: echoing the matched text.** I ran it. Adding the offending turn's
+content to the refusal body turns exactly one test red, the one that claims the rule and line are named and the
+text is not. The guard holds. Worth recording WHY that mutation is subtle: `scanText` never returns the matched
+text at all, so the route physically cannot echo what the scan found — the real exposure was the route echoing
+its own INPUT, one level up from where the guard looks.
+
+**Second, the live model, which no test touches.** The suite injects `askNext` and `draftDocument`, so the
+whole provider path was unexercised, and T14 is the reason that is not acceptable: there, three of my own
+read-side filters were wrong while the pipeline worked. Measured here against the real free model: `ask`
+returns 200 with a genuine question, and `draft` returns 200 through `Output.object` with frontmatter the
+linter accepts — `lang: en` and `updated` forced by the route, not the model. **The free model DOES honour
+structured output**, which was the open risk.
+
+**Two things the live run found that no test could.**
+
+1. **The model returned the slug as the title** (`title: retrieval-augmented-chat-over-own-corpus`). Not a
+   route defect — the frontmatter is valid and S2's design is that the owner edits and commits — but the draft
+   arrives needing a human pass, which is exactly the point of proposing instead of writing.
+2. **A mistyped field answered `fields: ["body"]`**, naming nothing. I hit it myself sending `typeHint` instead
+   of `type`. Zod reports an unrecognized key with an EMPTY path, so the generic fallback swallowed the one
+   mistake a caller driving this by hand will actually make — and there is no UI, so that caller is the owner
+   with `curl`. Fixed to report `issue.keys`, with the old behaviour pinned by a test proven red against it
+   (`expected [ 'body' ] to deeply equal [ 'typeHint' ]`).
+
+**And one measured thing that LOOKS like a leak and is not.** Every response contains words like
+"Scotiabank", whatever the input was, because the limits text names real brands as examples. So a caller
+cannot grep a response for a brand to decide whether its input leaked, and a test asserting "never echoes the
+matched text" must use a fictional brand. The writer discovered this the hard way — its own test caught its
+own limits copy — and worked around it in the test without recording it in the code. Now the code says it,
+because the next person will hit it too. The examples stay: "names ending in 'bank'" teaches the owner less
+than naming one, and the owner is the only reader.
+
+**Left standing, honestly.** `updated` comes from `toISOString()`, so it is UTC and reads a day ahead for the
+owner after 21:00 local — harmless for a corpus date, but it is UTC, not local. An output hit reports a line
+number in a draft that was never emitted, so it points at text the owner never sees. There is no UI; the route
+is driven by `curl`. And the writer left two scratch backups outside the worktree, one in `/tmp` despite the
+brief; the parent removed both.
