@@ -16,8 +16,8 @@ export const AVATAR_IMAGE: string | null = "/images/richard-avatar.jpg";
 
 export const PROJECT_IMAGES: Record<string, string | null> = {
   "4castly": "/images/project-4castly.jpg",
-  magrolabs: "/images/project-magrolabs.jpg",
-  "ai-whatsapp-chatbots": "/images/project-ai-whatsapp-chatbots.jpg",
+  magrolabs: "/images/project-magrolabs.webp",
+  "ai-whatsapp-chatbots": "/images/project-ai-whatsapp-chatbots.webp",
   magrobot: "/images/project-hermes.jpg",
 };
 
