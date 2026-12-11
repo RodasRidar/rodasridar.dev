@@ -65,8 +65,8 @@ export function ChatShell({ locale, bookingEnabled }: { locale: ChatLocale; book
   }
 
   return (
-    <main className="flex flex-1 flex-col items-center">
-      <div className="flex w-full flex-1 flex-col items-center px-md pt-xl pb-lg">
+    <div data-screen="chat" className="flex flex-1 flex-col">
+      <main className="mx-auto flex w-full max-w-thread flex-1 flex-col items-center px-md pt-xl pb-xxl md:px-lg">
         <Thread
           copy={copy}
           messages={state.messages}
@@ -76,18 +76,19 @@ export function ChatShell({ locale, bookingEnabled }: { locale: ChatLocale; book
           pendingSources={state.pendingSources}
           bookingEnabled={bookingEnabled}
         />
-      </div>
+      </main>
       {/* The dock (S6, S14). Sticky so the input stays under the thumb however long the thread grows, and
-          opaque (`bg-background`) so an answer scrolling beneath it never shows through the pills. The five
-          chips, the input and the counter are one unit: a visitor mid-conversation can ask another question,
-          or see how many messages are left, without scrolling back. */}
-      <div className="sticky bottom-0 z-10 w-full border-t border-border bg-background px-md pt-sm pb-md">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-xs">
+          translucent with a blur like the prototype's, so an answer scrolling beneath it stays readable
+          behind the pills without showing through them. The five chips, the input and the counter are one
+          unit: a visitor mid-conversation can ask another question, or see how many messages are left,
+          without scrolling back. */}
+      <div className="sticky bottom-0 z-30 w-full border-t border-border bg-background-glass backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-thread flex-col gap-xs px-md py-sm md:px-lg">
           <Chips copy={copy} variant="pills" disabled={busy} onPick={onPickChip} />
-          <ChatInput copy={copy} disabled={busy} onSubmit={onSubmitText} />
+          <ChatInput copy={copy} variant="dock" disabled={busy} onSubmit={onSubmitText} />
           <CounterLabel copy={copy} counter={state.counter} />
         </div>
       </div>
-    </main>
+    </div>
   );
 }
