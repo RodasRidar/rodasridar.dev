@@ -1,24 +1,110 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# rodasridar.dev: a portfolio you talk to
 
-## Getting Started
+My portfolio is a chat. Instead of scrolling through cards, a visitor asks a question ("what projects have you built?", "what is your stack?") and an AI answers from my own content, in English or Spanish.
 
-First, run the development server:
+It is also a working reference for anyone moving from software engineering into **AI engineering**: a small, real RAG application with the parts a demo usually skips, namely guardrails, evals, observability and rate limiting. Fork it, swap the content for yours, and use it to practise.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Live: [rodasridar.dev](https://rodasridar.dev)
+
+## How it works
+
+```text
+content/corpus/*.md ──ingest──▶ chunks + embeddings ──▶ Postgres (pgvector)
+                                                              │
+visitor question ─▶ input checks ─▶ rate limit + bot check    │
+                                          │                   │
+                                          ▼                   ▼
+                                  embed the question ─▶ retrieve the closest chunks
+                                                              │
+                                                              ▼
+                                   prompt + chunks ─▶ LLM (OpenRouter) ─▶ schema-validated answer
+                                                              │
+                                                              ▼
+                                           output guard ─▶ streamed to the visitor
+                                                              │
+                                                              ▼
+                                                  trace sent to Langfuse
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. **Corpus.** Everything the chat knows lives as markdown in `content/corpus/`. Nothing else feeds it. A lint step rejects client names and salary figures before they can be indexed.
+2. **Retrieval.** `pnpm ingest` splits each file into chunks, embeds them and stores them in Postgres with pgvector (HNSW index). At question time the question is embedded and the closest chunks are retrieved.
+3. **Generation.** The retrieved chunks go into the prompt. The model must return a structured payload that is validated against a schema; anything malformed degrades to a safe answer instead of reaching the visitor.
+4. **Guardrails.** Input is checked before any work is done, and the output guard checks the answer against rules (including bypass attempts) before and while it streams.
+5. **Limits.** Per-IP rate limiting and bot detection protect a public endpoint that spends model calls.
+6. **Observability and evals.** Every answered request leaves a trace (retrieved chunk ids, exact prompt, answer, tokens). Evals run in CI and fail the build on regression.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Stack
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Piece | Choice | Cost |
+|-------|--------|------|
+| Framework | Next.js 16, React 19, TypeScript, Tailwind 4 | Free |
+| LLM calls | Vercel AI SDK 7 through OpenRouter | Chat models are `:free` ones |
+| Embeddings | `openai/text-embedding-3-large` (1536 dims) via OpenRouter | **Paid**, a few cents at this corpus size |
+| Database | Postgres with pgvector on Neon | Free tier |
+| Rate limiting | Upstash Redis | Free tier |
+| Bot detection | Vercel BotID | Included on Vercel |
+| Tracing | Langfuse (own small OTLP emitter, no SDK) | Hobby plan, free |
+| Tests | Vitest (unit + evals), Playwright (e2e) | Free |
+| CI | GitHub Actions | Free |
+| Hosting | Vercel | Free tier |
+
+Free chat models cost you quality, not money. That constraint is deliberate: it pushes you to improve retrieval and prompts instead of hiding behind a bigger model. Switching models is a one-line edit in `lib/chat/models.ts`.
+
+## Run it locally
+
+You need Node 22 or newer (`.nvmrc` pins 24), [pnpm](https://pnpm.io), a Postgres database with the `vector` extension (a free Neon project works), and an [OpenRouter](https://openrouter.ai) API key.
+
+```bash
+pnpm install
+# create .env.local with the variables listed in "Environment variables" below
+pnpm db:migrate              # creates the tables
+pnpm ingest                  # embeds content/corpus and loads it into Postgres
+pnpm dev                     # http://localhost:3000
+```
+
+The minimum to get an answer is `OPENROUTER_API_KEY`, `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. Langfuse, the booking button and the interview endpoint are optional and stay off when their variables are unset.
+
+## Make it yours
+
+1. Fork the repo.
+2. Replace the files in `content/corpus/` with your own bio, projects, experience, skills and FAQ. The format and the sanitization rules are in [`content/corpus/README.md`](content/corpus/README.md).
+3. Run `pnpm corpus:lint` until it prints `OK`, then `pnpm ingest`.
+4. Update the `evals/cases.ts` retrieval cases so they point at your documents.
+5. Deploy (see [Deploying](#deploying)).
+
+## Scripts
+
+| Command | What it does |
+|---------|--------------|
+| `pnpm dev` / `pnpm build` / `pnpm start` | Next.js dev server, production build, production server |
+| `pnpm test` | Unit tests and the deterministic evals (no secrets needed) |
+| `pnpm test:e2e` | Playwright end-to-end tests |
+| `pnpm eval` | Live evals against the real database and embedding model (needs secrets) |
+| `pnpm corpus:lint` | Validates the corpus and scans it against the denylist |
+| `pnpm db:migrate` | Applies the SQL migrations in `db/` |
+| `pnpm ingest` | Chunks, embeds and loads the corpus |
+| `pnpm lint` | ESLint |
+
+## Project layout
+
+```text
+app/[lang]/        the chat page, served in /en and /es
+app/api/chat/      the chat endpoint and the usage-limit endpoint
+app/api/corpus/    the corpus-authoring interview endpoint (secret-gated)
+components/chat/   the chat UI
+lib/chat/          request handling, prompt, model routing, guards, rate limiting, streaming
+lib/corpus/        parsing, chunking, embedding, linting and the denylist
+lib/db/            Postgres client, migrations runner, ingestion and retrieval
+lib/telemetry/     Langfuse traces and eval scores
+content/corpus/    the markdown the chat answers from
+db/                SQL migrations and the HNSW index
+evals/             eval cases and the runner
+tests/             unit, pipeline and live tests
+```
+
+## Deeper notes
+
+The sections below are reference material: configuration, how the booking funnel is measured, what a trace contains, and how evals and CI are wired, including what they cannot prove.
 
 ## Environment variables
 
@@ -99,17 +185,8 @@ Repository secrets for the live job (names only): `DATABASE_URL_UNPOOLED`, `OPEN
 
 **What that saves in billed units is not claimed here, because it was not measured.** Stable ids are proven to keep the STORED record from multiplying; whether Langfuse charges a unit for ingesting a re-sent event under an existing id is not something this project has established, and the usage API does not expose it. The honest claim is the stored one. Two further limits of the same choice: an attempt that fails before the recording step leaves the previous attempt's verdict in place under that id, so Langfuse can show a stale pass for a run whose latest attempt failed; and a run's history of attempts is not kept, only its latest verdict.
 
-## Learn More
+## Deploying
 
-To learn more about Next.js, take a look at the following resources:
+Import the repository into [Vercel](https://vercel.com/new), add the variables from [Environment variables](#environment-variables) to the project settings, and deploy. Run `pnpm db:migrate` and `pnpm ingest` once against the production database, and again whenever the corpus changes.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Before pushing changes that trigger a build, run `pnpm lint`, `npx tsc --noEmit` and `pnpm build` locally, so compile errors never surface first in CI.
