@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import { LanguageSwitcher } from "../../components/chat/language-switcher.tsx";
 import { SiteHeader } from "../../components/chat/site-header.tsx";
 import { getBookingUrl } from "../../lib/booking/url.ts";
@@ -47,6 +48,7 @@ export default async function RootLayout({ children, params }: LayoutProps<"/[la
           <LanguageSwitcher locale={locale} />
         </SiteHeader>
         {children}
+        <Analytics />
       </body>
     </html>
   );

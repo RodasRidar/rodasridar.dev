@@ -22,6 +22,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.99",
     "@neondatabase/serverless": "^1.2.2",
+    "@vercel/analytics": "^2.0.1",
     "ai": "^7.0.188",
     "botid": "^1.5.14",
     "next": "16.5.0",
