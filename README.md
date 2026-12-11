@@ -190,3 +190,7 @@ Repository secrets for the live job (names only): `DATABASE_URL_UNPOOLED`, `OPEN
 Import the repository into [Vercel](https://vercel.com/new), add the variables from [Environment variables](#environment-variables) to the project settings, and deploy. Run `pnpm db:migrate` and `pnpm ingest` once against the production database, and again whenever the corpus changes.
 
 Before pushing changes that trigger a build, run `pnpm lint`, `npx tsc --noEmit` and `pnpm build` locally, so compile errors never surface first in CI.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The content in `content/corpus/` is personal and all rights are reserved ([`content/corpus/LICENSE`](content/corpus/LICENSE)); replace it with your own when you fork.
