@@ -18,7 +18,7 @@ export const PROJECT_IMAGES: Record<string, string | null> = {
   "4castly": "/images/project-4castly.jpg",
   magrolabs: "/images/project-magrolabs.jpg",
   "ai-whatsapp-chatbots": "/images/project-ai-whatsapp-chatbots.jpg",
-  hermes: "/images/project-hermes.jpg",
+  magrobot: "/images/project-hermes.jpg",
 };
 
 /** The RR monogram, one file per theme (`brand-logo.tsx` shows exactly one). */
