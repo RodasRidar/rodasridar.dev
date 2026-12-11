@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "rodasridar-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["/Users/rodasridar/Documents/side-projects/rodasridar.dev/node_modules/next/dist/bin/next", "dev", "--port", "3000"],
+      "cwd": "/Users/rodasridar/Documents/side-projects/rodasridar.dev",
+      "port": 3000
+    }
+  ]
+}

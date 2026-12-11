@@ -48,7 +48,7 @@ describe("the image map", () => {
   });
 
   it("resolves a known project and answers null, never a path, for an unknown one", () => {
-    expect(projectImage("Hermes")).toBe(PROJECT_IMAGES.hermes);
+    expect(projectImage("Magrobot")).toBe(PROJECT_IMAGES.magrobot);
     expect(projectImage("A project the owner has no picture for")).toBeNull();
     expect(projectImage("")).toBeNull();
   });

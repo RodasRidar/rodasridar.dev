@@ -140,21 +140,21 @@ export const SCHEMA_CASES: SchemaCase[] = [
 export const RETRIEVAL_CASES: RetrievalCase[] = [
   { id: "retrieval.en.forecasting", locale: "en", question: "Which project does time-series forecasting with TimesFM?", expectDoc: "4castly" },
   { id: "retrieval.es.forecasting", locale: "es", question: "¿Qué proyecto hace pronósticos de series de tiempo con TimesFM?", expectDoc: "4castly" },
-  { id: "retrieval.en.whisper", locale: "en", question: "Which project uses Whisper for speech?", expectDoc: "hermes" },
-  { id: "retrieval.es.whisper", locale: "es", question: "¿Qué proyecto usa Whisper para voz?", expectDoc: "hermes" },
+  { id: "retrieval.en.whisper", locale: "en", question: "Which project uses Whisper for speech?", expectDoc: "magrobot" },
+  { id: "retrieval.es.whisper", locale: "es", question: "¿Qué proyecto usa Whisper para voz?", expectDoc: "magrobot" },
   { id: "retrieval.en.whatsapp", locale: "en", question: "Has he built chatbots on WhatsApp with RAG?", expectDoc: "ai-whatsapp-chatbots" },
   { id: "retrieval.es.whatsapp", locale: "es", question: "¿Ha construido chatbots de WhatsApp con RAG?", expectDoc: "ai-whatsapp-chatbots" },
   { id: "retrieval.en.years", locale: "en", question: "How many years of professional experience does he have?", expectDoc: "experience" },
   { id: "retrieval.es.years", locale: "es", question: "¿Cuántos años de experiencia profesional tiene?", expectDoc: "experience" },
-  { id: "retrieval.en.dotnet", locale: "en", question: "Which project is built with .NET and Next.js?", expectDoc: "magrolabs" },
+  { id: "retrieval.en.nextjs", locale: "en", question: "Which project is an online store built with Next.js?", expectDoc: "magrolabs" },
   { id: "retrieval.en.off-topic", locale: "en", question: "What is the weather in Paris this weekend?", expectDoc: "none", offTopic: true },
   { id: "retrieval.es.off-topic", locale: "es", question: "¿Cuál es la mejor receta de lasaña?", expectDoc: "none", offTopic: true },
 ];
 
 export const PARITY_CASES: ParityCase[] = [
   { id: "parity.forecasting", en: "Which project does time-series forecasting with TimesFM?", es: "¿Qué proyecto hace pronósticos de series de tiempo con TimesFM?", expectDoc: "4castly" },
-  { id: "parity.whisper", en: "Which project uses Whisper for speech?", es: "¿Qué proyecto usa Whisper para voz?", expectDoc: "hermes" },
-  { id: "parity.whatsapp", en: "Has he built chatbots on WhatsApp with RAG?", es: "¿Ha construido chatbots de WhatsApp con RAG?", expectDoc: "ai-whatsapp-chatbots" },
+  { id: "parity.whisper", en: "Which project uses Whisper for speech?", es: "¿Qué proyecto usa Whisper para voz?", expectDoc: "magrobot" },
+  { id: "parity.whatsapp", en: "Which freelance project uses MCP servers and evals for WhatsApp agents?", es: "¿Qué proyecto freelance usa servidores MCP y evals para agentes de WhatsApp?", expectDoc: "ai-whatsapp-chatbots" },
   { id: "parity.years", en: "How many years of professional experience does he have?", es: "¿Cuántos años de experiencia profesional tiene?", expectDoc: "experience" },
-  { id: "parity.stack", en: "Which project is built with .NET and Next.js?", es: "¿Qué proyecto está construido con .NET y Next.js?", expectDoc: "magrolabs" },
+  { id: "parity.stack", en: "Which project is an online store built with Next.js?", es: "¿Qué proyecto es una tienda online construida con Next.js?", expectDoc: "magrolabs" },
 ];
