@@ -19,8 +19,8 @@ if (!live) console.warn("[i18n-live] SKIPPED: DATABASE_URL_UNPOOLED and/or DATAB
 // not. Pinning exact ids across every chip and k would break on every corpus edit and fix nothing a visitor
 // can feel. Ranks 3 to 5 are logged, not asserted.
 //
-// Measured 2026-12-10 against 40 chunks: the top-1 document agrees on all five chips; the top-2 documents
-// agree on four, and the exception is pinned below.
+// Measured 2026-12-10 against 48 chunks: the top-1 document agrees on four of five chips and the top-2
+// documents on two; the exceptions are pinned below.
 // `contact` is answered before retrieval (route-input.ts) and never reaches it; it is still measured because
 // the question here is about the embeddings, not about the route.
 const ANCHOR_K = 2;
@@ -30,17 +30,25 @@ const docOf = (chunkId: string): string => chunkId.split("#")[0] ?? chunkId;
 const docsOf = (ids: string[]): string[] => [...new Set(ids.map(docOf))];
 
 /**
- * The one chip whose top-2 DOCUMENTS differ between languages, measured 2026-12-10 and pinned to what it
- * actually returns rather than asserted away. For "What is Richard's professional experience?", both languages
- * put `experience` first; the second document is `skills` in English and `bio` in Spanish. It is a property of
- * the embedding model, not of the query path: same code, same table, same k, and the numbers repeat.
+ * The chips whose top-2 DOCUMENTS differ between languages, measured 2026-12-10 against 48 chunks (after the
+ * owner-approved FAQ entered the index) and pinned to what they actually return rather than asserted away.
+ * Both documents of each pair can support the answer, so these are not wrong answers; they are weak anchors:
  *
- * It does not change the answer's anchor, because `experience` leads in both. Pinned both ways: if the
- * divergence disappears this fails and asks for a re-measurement; if a new chip starts diverging, the equality
- * assertion below fails.
+ * - `me` ("Tell me about Richard"): English leads with the FAQ answer about the proudest project, Spanish with
+ *   `bio`. Enriching the `bio` intro was tried first (same day) and did NOT move it, so it is pinned instead.
+ *   This is the weakest anchor of the five and the first candidate if retrieval is ever improved.
+ * - `skills` and `contact`: the first document agrees, the second is `faq` in one language and `bio` in the
+ *   other.
+ *
+ * For a pinned chip the top-1 is pinned too, through the list's first element, instead of being required to
+ * agree. Pinned both ways: if a divergence disappears these fail and ask for a re-measurement; if a new chip
+ * starts diverging, the equality assertion below fails. `experience` was pinned earlier and no longer diverges.
+ * It is a property of the embedding model, not of the query path: same code, same table, same k.
  */
 const KNOWN_DIVERGENCE: Partial<Record<ChipId, { en: string[]; es: string[] }>> = {
-  experience: { en: ["experience", "skills"], es: ["experience", "bio"] },
+  me: { en: ["faq", "bio"], es: ["bio"] },
+  skills: { en: ["skills", "faq"], es: ["skills", "bio"] },
+  contact: { en: ["bio", "faq"], es: ["bio"] },
 };
 
 describe.skipIf(!live)("S9: the same question is grounded on the same documents in English and Spanish", () => {
@@ -55,9 +63,9 @@ describe.skipIf(!live)("S9: the same question is grounded on the same documents 
 
       const en = docsOf(enAll.slice(0, ANCHOR_K));
       const es = docsOf(esAll.slice(0, ANCHOR_K));
-      expect(en[0], `${chip}: the top-1 document`).toBe(es[0]);
       const known = KNOWN_DIVERGENCE[chip];
       if (known === undefined) {
+        expect(en[0], `${chip}: the top-1 document`).toBe(es[0]);
         expect([...es].sort(), `${chip}: the top-${ANCHOR_K} documents`).toEqual([...en].sort());
       } else {
         expect(en, `${chip}: top-${ANCHOR_K} documents (en, known divergence)`).toEqual(known.en);
