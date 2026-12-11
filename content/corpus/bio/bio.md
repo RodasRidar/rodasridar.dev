@@ -6,7 +6,11 @@ lang: en
 updated: 2026-12-10
 ---
 
-Richard Rodas is an AI Engineer and Full Stack developer (Node.js, React and TypeScript) based in Lima, Peru.
+Richard Rodas is an AI Engineer and Full Stack developer (Node.js, React and TypeScript) based in Lima, Peru. This is a short introduction to who he is.
+
+He has more than 5 years of professional experience, most of it in the banking sector for two of the largest banks in Peru and Mexico, and since 2025 he has built AI products: agents with tool calling, RAG over PostgreSQL, MCP servers and WhatsApp bots in production. His own projects include 4Castly, a sales forecasting SaaS powered by TimesFM, and Magrobot, a voice agent that drives Claude Code from Telegram. He worked on Magrolabs, an online store, and on the Candidate Match module of an AI recruitment suite at ManpowerGroup.
+
+He is looking for a position as an AI Engineer, preferably at a high-innovation startup. He speaks Spanish natively and English at an advanced level (C1).
 
 ## Profile
 
