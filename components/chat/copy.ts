@@ -62,6 +62,14 @@ export type ScreenCopy = {
   bookingCta: string;
   projectLink: string;
   chipsLabel: string;
+  /** The header's primary pill. It goes through the booking CTA, so it exists only when booking does. */
+  hireMe: string;
+  /** Accessible name of the header's logo link, which goes back to the home screen of this language. */
+  homeLabel: string;
+  /** Tooltip and screen-reader text of the avatar's green dot. A statement about the owner: he confirms it. */
+  availability: string;
+  /** Alt text of the pictures. Project covers have none: they repeat the heading beside them. */
+  images: { avatar: string; logo: string };
   /** The language switcher (S9: EN and ES; PT is dropped). Each option is named in its own language. */
   switcher: { label: string; options: Record<ChatLocale, { short: string; name: string }> };
 };
@@ -84,7 +92,7 @@ export const PAGE_METADATA: Record<ChatLocale, { title: string; description: str
 
 export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
   en: {
-    heroTitle: "Hi, I'm Richard. Ask me anything about my work.",
+    heroTitle: "Hey, I'm Richard",
     heroSubtitle: "A portfolio you talk to. Every answer comes from what I have actually written down.",
     inputPlaceholder: "Ask about projects, skills, experience...",
     inputLabel: "Your message",
@@ -121,13 +129,17 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
     bookingCta: "Book a call",
     projectLink: "View project",
     chipsLabel: "Suggested questions",
+    hireMe: "Hire me",
+    homeLabel: "Richard Rodas, home",
+    availability: "Available for projects",
+    images: { avatar: "Illustrated portrait of Richard Rodas", logo: "RR monogram" },
     switcher: {
       label: "Language",
       options: { en: { short: "EN", name: "English" }, es: { short: "ES", name: "Español" } },
     },
   },
   es: {
-    heroTitle: "Hola, soy Richard. Pregúntame lo que quieras sobre mi trabajo.",
+    heroTitle: "Hola, soy Richard",
     heroSubtitle: "Un portafolio con el que conversas. Cada respuesta sale de lo que realmente he escrito.",
     inputPlaceholder: "Pregunta por proyectos, habilidades, experiencia...",
     inputLabel: "Tu mensaje",
@@ -164,6 +176,10 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
     bookingCta: "Agenda una llamada",
     projectLink: "Ver proyecto",
     chipsLabel: "Preguntas sugeridas",
+    hireMe: "Contrátame",
+    homeLabel: "Richard Rodas, inicio",
+    availability: "Disponible para proyectos",
+    images: { avatar: "Retrato ilustrado de Richard Rodas", logo: "Monograma RR" },
     switcher: {
       label: "Idioma",
       options: { en: { short: "EN", name: "English" }, es: { short: "ES", name: "Español" } },

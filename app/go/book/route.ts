@@ -17,7 +17,7 @@ import { getBookingUrl } from "../../../lib/booking/url.ts";
  * enough to make a handler dynamic under `cacheComponents`, so `connection()` does it; `dynamic` and
  * `runtime` are deliberately not exported (`cacheComponents` rejects them).
  */
-const SLOTS = ["contact", "limit"] as const;
+const SLOTS = ["contact", "limit", "header"] as const;
 type Slot = (typeof SLOTS)[number];
 
 const NO_STORE = { "Cache-Control": "no-store" };

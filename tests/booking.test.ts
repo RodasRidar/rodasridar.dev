@@ -124,15 +124,15 @@ describe("GET /go/book, the redirect that measures the click (S10)", () => {
     expect(JSON.parse(String(info.mock.calls[0]![0]))).toEqual({ step: "booking_click", from: "limit" });
   });
 
-  it("accepts the two slots and ignores anything else, without echoing it", async () => {
+  it("accepts the three slots and ignores anything else, without echoing it", async () => {
     vi.stubEnv("BOOKING_URL", FAKE);
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    for (const from of ["contact", "limit", "<script>", "evil", "", "CONTACT"]) {
+    for (const from of ["contact", "limit", "header", "<script>", "evil", "", "CONTACT"]) {
       info.mockClear();
       const res = await get(`?from=${encodeURIComponent(from)}`);
       expect(res.headers.get("location")).toBe(FAKE);
       const logged = JSON.parse(String(info.mock.calls[0]![0]));
-      expect(logged.from).toBe(from === "contact" || from === "limit" ? from : null);
+      expect(logged.from).toBe(["contact", "limit", "header"].includes(from) ? from : null);
       expect(JSON.stringify(logged)).not.toContain("script");
     }
   });
