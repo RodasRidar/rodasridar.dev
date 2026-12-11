@@ -45,6 +45,8 @@ const visibleStrings: { [T in AnswerBlockType]: (block: Extract<AnswerBlock, { t
   skills_grid: (b) => b.groups.flatMap((g) => [g.title, ...g.skills]),
   experience_timeline: (b) => b.entries.flatMap((e) => [e.role, e.organization, e.period, e.summary]),
   contact_card: (b) => (b.note ? [b.note] : []),
+  profile_card: (b) => [b.name, b.headline, b.summary, ...(b.tags ?? []), ...(b.details ?? [])],
+  photo_card: (b) => [b.title],
 };
 
 /** The block types the guard scans; the tests assert it equals `ANSWER_BLOCK_TYPES`. */

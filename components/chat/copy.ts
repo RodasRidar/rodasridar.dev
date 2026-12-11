@@ -17,6 +17,7 @@
  */
 import type { ChipId } from "../../lib/chat/input.ts";
 import type { AnswerLevel } from "../../lib/chat/level.ts";
+import type { PhotoId } from "../../lib/chat/response.ts";
 import { CHAT_LOCALES, type ChatLocale } from "../../lib/chat/request.ts";
 
 /** The route's `[lang]` segment as a locale, or `null` for anything the site does not serve. */
@@ -69,7 +70,12 @@ export type ScreenCopy = {
   /** Tooltip and screen-reader text of the avatar's green dot. A statement about the owner: he confirms it. */
   availability: string;
   /** Alt text of the pictures. Project covers have none: they repeat the heading beside them. */
-  images: { avatar: string; logo: string };
+  images: { avatar: string; logo: string; profile: string; photos: Record<PhotoId, string> };
+  /** Heading of the skills card. Copy of the site, not of the payload, like the contact card's title. */
+  skillsTitle: string;
+  /** Heading and place tags of the experience card; the tags restate what the experience document says. */
+  experienceTitle: string;
+  experienceTags: string;
   /** The language switcher (S9: EN and ES; PT is dropped). Each option is named in its own language. */
   switcher: { label: string; options: Record<ChatLocale, { short: string; name: string }> };
 };
@@ -103,6 +109,7 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
       skills: { label: "Skills", hint: "What I work with" },
       experience: { label: "Experience", hint: "Where I have worked" },
       contact: { label: "Contact", hint: "How to reach me" },
+      fun: { label: "Fun", hint: "What I do outside of coding" },
     },
     counter: (used, limit) => `${used} / ${limit} messages used for this IP`,
     counterUnknown: "Messages are limited per IP",
@@ -125,14 +132,22 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
       const hours = Math.ceil(minutes / 60);
       return `You can send more messages in about ${hours} ${hours === 1 ? "hour" : "hours"}.`;
     },
-    contactTitle: "Get in touch",
+    contactTitle: "Connect with Richard",
     bookingCta: "Book a call",
     projectLink: "View project",
     chipsLabel: "Suggested questions",
     hireMe: "Hire me",
     homeLabel: "Richard Rodas, home",
     availability: "Available for projects",
-    images: { avatar: "Illustrated portrait of Richard Rodas", logo: "RR monogram" },
+    images: {
+      avatar: "Illustrated portrait of Richard Rodas",
+      logo: "RR monogram",
+      profile: "Portrait of Richard Rodas",
+      photos: { pastoruri: "Richard Rodas smiling in front of the Pastoruri glacier in the Peruvian Andes" },
+    },
+    skillsTitle: "Skills & Expertise",
+    experienceTitle: "Experience Timeline",
+    experienceTags: "PERU · MEXICO · REMOTE",
     switcher: {
       label: "Language",
       options: { en: { short: "EN", name: "English" }, es: { short: "ES", name: "Español" } },
@@ -150,6 +165,7 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
       skills: { label: "Habilidades", hint: "Con qué trabajo" },
       experience: { label: "Experiencia", hint: "Dónde he trabajado" },
       contact: { label: "Contacto", hint: "Cómo localizarme" },
+      fun: { label: "Diversión", hint: "Qué hago fuera de programar" },
     },
     counter: (used, limit) => `${used} / ${limit} mensajes usados desde esta IP`,
     counterUnknown: "Los mensajes están limitados por IP",
@@ -172,14 +188,22 @@ export const SCREEN_COPY: Record<ChatLocale, ScreenCopy> = {
       const hours = Math.ceil(minutes / 60);
       return `Podrás enviar más mensajes en unas ${hours} ${hours === 1 ? "hora" : "horas"}.`;
     },
-    contactTitle: "Ponte en contacto",
+    contactTitle: "Conecta con Richard",
     bookingCta: "Agenda una llamada",
     projectLink: "Ver proyecto",
     chipsLabel: "Preguntas sugeridas",
     hireMe: "Contrátame",
     homeLabel: "Richard Rodas, inicio",
     availability: "Disponible para proyectos",
-    images: { avatar: "Retrato ilustrado de Richard Rodas", logo: "Monograma RR" },
+    images: {
+      avatar: "Retrato ilustrado de Richard Rodas",
+      logo: "Monograma RR",
+      profile: "Retrato de Richard Rodas",
+      photos: { pastoruri: "Richard Rodas sonriendo frente al glaciar Pastoruri, en los Andes peruanos" },
+    },
+    skillsTitle: "Habilidades y experiencia",
+    experienceTitle: "Trayectoria profesional",
+    experienceTags: "PERÚ · MÉXICO · REMOTO",
     switcher: {
       label: "Idioma",
       options: { en: { short: "EN", name: "English" }, es: { short: "ES", name: "Español" } },

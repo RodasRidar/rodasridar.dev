@@ -18,22 +18,27 @@ export function Chips({
   copy,
   variant,
   disabled,
+  hidden = [],
   onPick,
 }: {
   copy: ScreenCopy;
   variant: "inline" | "pills";
   disabled: boolean;
+  /** Chips already asked in this conversation: not drawn again. When none is left the row is not drawn. */
+  hidden?: readonly ChipId[];
   onPick: (chip: ChipId) => void;
 }) {
   const pills = variant === "pills";
+  const shown = CHIP_IDS.filter((chip) => !hidden.includes(chip));
+  if (shown.length === 0) return null;
   return (
     <nav
       aria-label={copy.chipsLabel}
       className={`no-scrollbar flex w-full items-center overflow-x-auto py-xxs ${
-        pills ? "gap-xs" : "justify-start gap-xs md:justify-center md:gap-sm"
+        pills ? "gap-xs" : "justify-start gap-xs md:flex-wrap md:justify-center md:gap-sm md:overflow-visible"
       }`}
     >
-      {CHIP_IDS.map((chip) => (
+      {shown.map((chip) => (
         <button
           key={chip}
           type="button"

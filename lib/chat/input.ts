@@ -20,8 +20,8 @@
 import { DEFAULT_CHAT_MODEL_ID } from "./models.ts";
 import type { ChatLocale, ChatRequest } from "./request.ts";
 
-/** S6's five chips, in the order the design lists them. */
-export const CHIP_IDS = ["me", "projects", "skills", "experience", "contact"] as const;
+/** S6's five chips in the order the design lists them, then `fun` (added 2026-12-11), which answers locally. */
+export const CHIP_IDS = ["me", "projects", "skills", "experience", "contact", "fun"] as const;
 export type ChipId = (typeof CHIP_IDS)[number];
 
 /**
@@ -48,6 +48,7 @@ export const CHIP_PROMPTS: Record<ChatLocale, Record<ChipId, string>> = {
     skills: "What are Richard's main skills?",
     experience: "What is Richard's professional experience?",
     contact: "How can I get in touch with Richard?",
+    fun: "What does Richard do for fun outside of coding?",
   },
   es: {
     me: "Cuéntame sobre Richard.",
@@ -55,6 +56,7 @@ export const CHIP_PROMPTS: Record<ChatLocale, Record<ChipId, string>> = {
     skills: "¿Cuáles son las principales habilidades de Richard?",
     experience: "¿Cuál es la experiencia profesional de Richard?",
     contact: "¿Cómo puedo ponerme en contacto con Richard?",
+    fun: "¿Qué hace Richard por diversión fuera de programar?",
   },
 };
 

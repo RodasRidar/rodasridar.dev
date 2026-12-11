@@ -96,7 +96,9 @@ export function Thread({
   return (
     <div className="flex w-full max-w-thread flex-col gap-xl" aria-live="polite">
       {turns.map((turn, index) => (
-        <section key={turn.key} className="flex flex-col gap-md">
+        // The last turn is always tall enough for its question to reach the top of the screen, even while its
+        // answer is still short or not there yet; without that room the scroll stops at the page's old end.
+        <section key={turn.key} data-turn className={`flex scroll-mt-lg flex-col gap-md ${index === last ? "min-h-[65dvh]" : ""}`}>
           {turn.user && (
             <div className="flex justify-end">
               <p className="max-w-measure animate-card-reveal rounded-xl border border-user-bubble-border bg-user-bubble bubble-tail px-md py-sm text-body whitespace-pre-wrap text-on-user-bubble shadow-sm">

@@ -119,6 +119,19 @@ export const SCHEMA_CASES: SchemaCase[] = [
   },
   { id: "schema.valid.contact-bare", payload: { blocks: [{ type: "contact_card" }] }, degraded: false, blockTypes: ["contact_card"] },
   {
+    id: "schema.valid.profile-card",
+    payload: { blocks: [{ type: "profile_card", name: "Richard Rodas", headline: "AI engineer", summary: "Builds AI products.", tags: ["AI"], details: ["More."] }] },
+    degraded: false,
+    blockTypes: ["profile_card"],
+  },
+  {
+    id: "schema.valid.photo-card",
+    payload: { blocks: [{ type: "photo_card", title: "Peruvian Andes", image: "pastoruri" }] },
+    degraded: false,
+    blockTypes: ["photo_card"],
+  },
+  { id: "schema.degraded.photo-unknown-image", payload: { blocks: [{ type: "photo_card", title: "x", image: "https://evil.example/a.png" }] }, degraded: true },
+  {
     id: "schema.valid.mixed-order",
     payload: { blocks: [{ type: "text", text: "Here:" }, validProjectCards, { type: "contact_card", note: "Book a call." }] },
     degraded: false,

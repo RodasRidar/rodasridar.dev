@@ -4,15 +4,15 @@ import { DEFAULT_CHAT_MODEL_ID } from "../lib/chat/models.ts";
 import { CHAT_LOCALES, parseChatRequest } from "../lib/chat/request.ts";
 
 describe("the chip set (S6)", () => {
-  it("is the five chips of the design, in order", () => {
-    expect(CHIP_IDS).toEqual(["me", "projects", "skills", "experience", "contact"]);
+  it("is the five chips of the design plus Fun, in order", () => {
+    expect(CHIP_IDS).toEqual(["me", "projects", "skills", "experience", "contact", "fun"]);
   });
 
   it.each(CHAT_LOCALES)("has a distinct, non-empty prompt for every chip in %s", (locale) => {
     const prompts = chipPrompts(locale);
-    expect(prompts).toHaveLength(5);
+    expect(prompts).toHaveLength(6);
     for (const prompt of prompts) expect(prompt.trim().length).toBeGreaterThan(0);
-    expect(new Set(prompts).size).toBe(5);
+    expect(new Set(prompts).size).toBe(6);
   });
 
   it("covers exactly the same chips in both locales", () => {

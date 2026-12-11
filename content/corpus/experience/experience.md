@@ -3,10 +3,20 @@ id: experience
 title: Professional experience
 type: experience
 lang: en
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 Richard Rodas has more than 5 years of professional experience as a Full Stack developer, from July 2021 to 2026. Most of it was in the banking sector, for two of the largest banks in Peru and Mexico. Roles are listed from most recent to oldest.
+
+Career timeline, most recent first:
+
+- Senior Full Stack Developer, ManpowerGroup (Mar 2026 - Aug 2026): AI-powered recruitment suite, Candidate Match module.
+- Senior Full Stack Developer, Globant, one of the largest banks in Mexico (Apr 2025 - Mar 2026): agency platform, biometric digital signature.
+- Full Stack Developer, Globant, one of the largest banks in Peru (May 2024 - Apr 2025): currency-exchange product, micro-frontends.
+- Semi Senior Full Stack Developer, Social Capital Group (Nov 2023 - May 2024): internal social-management platforms.
+- Semi Senior Full Stack Developer, T-ID Solutions (Jul 2023 - Sep 2023): monolith to microservices migration.
+- Semi Senior Full Stack Developer, Asociación de Exportadores, ADEX (Aug 2022 - Jul 2023): Single Sign-On and internal applications.
+- Junior Full Stack Developer, Vida Software (Jul 2021 - Jun 2022): multi-company data analytics SaaS.
 
 ## ManpowerGroup (Mar 2026 - Aug 2026)
 

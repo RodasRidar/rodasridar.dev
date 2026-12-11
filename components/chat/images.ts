@@ -12,7 +12,20 @@
  * Image ratios: project covers are drawn at 16:9 (`aspect-video`), the avatar at 1:1. A file of another ratio
  * is cropped (`object-cover`) rather than stretched.
  */
-export const AVATAR_IMAGE: string | null = "/images/richard-avatar.jpg";
+import type { PhotoId } from "../../lib/chat/response.ts";
+
+export const AVATAR_IMAGE: string | null = "/images/richard-avatar.webp";
+
+/**
+ * The portrait of the `profile_card` (the "about me" answer), 1:1. Like every picture here it is app
+ * configuration, never model output: the block carries no image field, so a model cannot point it elsewhere.
+ */
+export const PROFILE_IMAGE: string | null = "/images/richard-profile.webp";
+
+/** The photos a `photo_card` can show, keyed by the closed `PHOTO_IDS` of response.ts (never a model-made URL). */
+export const PHOTO_IMAGES: Record<PhotoId, string | null> = {
+  pastoruri: "/images/richard-pastoruri.webp",
+};
 
 export const PROJECT_IMAGES: Record<string, string | null> = {
   "4castly": "/images/project-4castly.jpg",

@@ -103,7 +103,10 @@ describe.skipIf(!live)("live database and embedding provider", () => {
 
     it("ranks the expected document first for a known English question", async () => {
       const got = await ask("Which years did he work in the banking sector?");
-      expect(attributionIds(got)).toEqual(["experience#_intro"]);
+      // The document is what this proves. The top chunk used to be `experience#_intro`; once the intro gained a
+      // one-line-per-role timeline (2026-12-11) the question about banking years lands on the Globant bank
+      // role chunk, which answers it just as well and belongs to the same document.
+      expect(attributionIds(got)).toEqual([expect.stringMatching(/^experience#/)]);
       expect(got[0]!.source).toBe("experience/experience.md");
       expect(got[0]!.similarity).toBeGreaterThan(0);
     }, 30_000);

@@ -3,7 +3,7 @@ import { CHIP_IDS, CHIP_PROMPTS, type ChipId } from "../lib/chat/input.ts";
 import { guardAnswer, scanPartial } from "../lib/chat/guard.ts";
 import { CHAT_LOCALES } from "../lib/chat/request.ts";
 import { parseAnswer } from "../lib/chat/response.ts";
-import { CONTACT_NOTE, GREETING_COPY, normalizeInput, routeInput } from "../lib/chat/route-input.ts";
+import { CONTACT_NOTE, FUN_COPY, GREETING_COPY, normalizeInput, routeInput } from "../lib/chat/route-input.ts";
 
 const route = (message: string, locale: "en" | "es" = "en") => routeInput({ message, locale });
 
@@ -103,8 +103,8 @@ describe("a bare greeting is routed locally", () => {
   });
 });
 
-describe("everything else, including the four other chips, goes through retrieval", () => {
-  const RAG_CHIPS = CHIP_IDS.filter((chip) => chip !== "contact") as ChipId[];
+describe("everything else, including the four RAG chips, goes through retrieval", () => {
+  const RAG_CHIPS = CHIP_IDS.filter((chip) => chip !== "contact" && chip !== "fun") as ChipId[];
   const cases = CHAT_LOCALES.flatMap((locale) => RAG_CHIPS.map((chip) => [locale, chip] as const));
 
   // Measured 0.3446-0.6589 against a floor of 0.76 (2026-12-08, committed prompts). Pinned so nobody
@@ -113,11 +113,11 @@ describe("everything else, including the four other chips, goes through retrieva
     expect(route(CHIP_PROMPTS[locale][chip], locale)).toEqual({ kind: "retrieve" });
   });
 
-  it("is exactly one chip that is routed: Contact", () => {
+  it("is exactly two chips that are routed: Contact and Fun", () => {
     const local = CHAT_LOCALES.flatMap((locale) =>
       CHIP_IDS.filter((chip) => route(CHIP_PROMPTS[locale][chip], locale).kind === "local").map((chip) => chip),
     );
-    expect(local).toEqual(["contact", "contact"]);
+    expect(local).toEqual(["contact", "fun", "contact", "fun"]);
   });
 
   it.each(["What does he build?", "who won in 1986?", "¿quién ganó en 1986?", "", "   "])(
@@ -159,5 +159,35 @@ describe("routed answers pass the real validation and the real output guard", ()
   it("keeps the copy in one constant per locale", () => {
     expect(Object.keys(GREETING_COPY).sort()).toEqual([...CHAT_LOCALES].sort());
     expect(Object.keys(CONTACT_NOTE).sort()).toEqual([...CHAT_LOCALES].sort());
+  });
+});
+
+describe("the Fun chip is routed locally", () => {
+  it.each(CHAT_LOCALES)("answers the %s chip prompt with a photo card and two paragraphs, without retrieval", (locale) => {
+    const routed = route(CHIP_PROMPTS[locale].fun, locale);
+    expect(routed.kind).toBe("local");
+    if (routed.kind !== "local") return;
+    expect(routed.answer.degraded).toBe(false);
+    expect(routed.answer.blocks).toEqual([
+      { type: "photo_card", title: FUN_COPY[locale].title, image: "pastoruri" },
+      { type: "text", text: FUN_COPY[locale].paragraphs[0] },
+      { type: "text", text: FUN_COPY[locale].paragraphs[1] },
+    ]);
+  });
+
+  it("matches the prompt of either language whatever the request locale says", () => {
+    expect(route(CHIP_PROMPTS.en.fun, "es").kind).toBe("local");
+    expect(route(CHIP_PROMPTS.es.fun, "en").kind).toBe("local");
+  });
+
+  it("passes the real schema and the real output guard, so a denylisted word cannot ship in it", async () => {
+    const { guardAnswer } = await import("../lib/chat/guard.ts");
+    const { answerSchema } = await import("../lib/chat/response.ts");
+    for (const locale of CHAT_LOCALES) {
+      const routed = route(CHIP_PROMPTS[locale].fun, locale);
+      if (routed.kind !== "local") throw new Error("not routed");
+      expect(answerSchema.safeParse({ blocks: routed.answer.blocks }).success).toBe(true);
+      expect(guardAnswer(routed.answer).blocked).toBe(false);
+    }
   });
 });

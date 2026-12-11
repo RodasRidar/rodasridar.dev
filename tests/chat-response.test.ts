@@ -27,18 +27,29 @@ const fixtures = {
     entries: [{ role: "AI Engineer", organization: "Magrolabs", period: "2024 - present", summary: "RAG systems." }],
   },
   contact_card: { type: "contact_card", note: "Open to AI engineering roles." },
+  profile_card: {
+    type: "profile_card",
+    name: "Richard Rodas",
+    headline: "Senior AI & Frontend Engineer · Lima, Peru",
+    summary: "Builds production-grade AI products.",
+    tags: ["AI Engineering", "Frontend"],
+    details: ["Seven years leading frontend work."],
+  },
+  photo_card: { type: "photo_card", title: "Peruvian Andes", image: "pastoruri" },
 } as const;
 
 describe("answer block types", () => {
   // Trip wire for S5: the block list is a requirement, not an implementation detail. Adding a sixth block
   // without amending S5 fails here instead of silently widening the contract the frontend switches on.
-  it("is exactly the five MVP block types S5 names", () => {
+  it("is the five MVP block types S5 names plus the profile and photo cards the owner added (2026-12-11)", () => {
     expect([...ANSWER_BLOCK_TYPES]).toEqual([
       "text",
       "project_cards",
       "skills_grid",
       "experience_timeline",
       "contact_card",
+      "profile_card",
+      "photo_card",
     ]);
   });
 
@@ -53,6 +64,20 @@ describe("answer block types", () => {
   it("accepts several blocks in one answer, in order", () => {
     const parsed = answerSchema.parse({ blocks: [fixtures.text, fixtures.project_cards] });
     expect(parsed.blocks.map((b) => b.type)).toEqual(["text", "project_cards"]);
+  });
+});
+
+describe("profile and photo cards", () => {
+  it("cannot be pointed at an address of the model's own: a photo is a closed id, a profile has no image field", () => {
+    expect(answerSchema.safeParse({ blocks: [{ type: "photo_card", title: "x", image: "https://evil.example/a.png" }] }).success).toBe(false);
+    const parsed = answerSchema.parse({
+      blocks: [{ type: "profile_card", name: "R", headline: "h", summary: "s", image: "https://evil.example/a.png" }],
+    });
+    expect(parsed.blocks[0]).not.toHaveProperty("image");
+  });
+
+  it("needs a name, a headline and a summary", () => {
+    expect(answerSchema.safeParse({ blocks: [{ type: "profile_card", name: "R", headline: "h" }] }).success).toBe(false);
   });
 });
 

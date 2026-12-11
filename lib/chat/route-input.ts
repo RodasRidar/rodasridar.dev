@@ -3,7 +3,7 @@
  *
  * THIS IS A MEASURED REQUIREMENT, NOT A PREFERENCE, AND ROUTING NEVER READS THE MEASUREMENT. The numbers
  * are in `relevance.ts` above `RELEVANCE_MAX_TOP_DISTANCE` and pinned per prompt in
- * `tests/chat-relevance.test.ts`. Two inputs are routed here:
+ * `tests/chat-relevance.test.ts`. Three inputs are routed here:
  *
  * `contact`: there is NO contact document in the corpus (S10/S14 keep contact details in app config), so
  * nothing retrieval returns is an answer to it. Measured 2026-12-08 the committed prompt sits at 0.6618
@@ -13,10 +13,14 @@
  * that the verdict flips on wording is exactly why this router matches the chip's IDENTITY and not its
  * distance. A threshold is the wrong instrument for an input the corpus cannot answer at any distance.
  *
+ * `fun`: the owner's photo and a two-sentence answer about the mountains. Not a corpus question either (no
+ * document says it, and the photo is app configuration), so it is answered here, deterministically, and
+ * matched on the chip's identity like `contact`. Added 2026-12-11 with the "fun" chip.
+ *
  * `greeting`: also not a corpus question, and the floor splits it by language — "hi" admitted at 0.7413,
  * "hola" refused at 0.7834, both reproduced on 2026-12-08. Routed here so the two languages behave alike.
  *
- * The rule for adding a third is the one that put these two here: the corpus cannot answer it AND a visitor
+ * The rule for adding another is the one that put these two here: the corpus cannot answer it AND a visitor
  * is expected to send it. Everything else, including the four other chips (0.3446-0.6589, comfortably
  * inside the floor), goes through retrieval. They are pinned as `retrieve` in the tests so nobody
  * "helpfully" routes them later and starts answering from a script what the corpus is there to answer.
@@ -88,8 +92,8 @@ const GREETINGS: ReadonlySet<string> = new Set([
  * (response.ts, S10, S14): the client renders those from app config, never from a payload.
  */
 export const CONTACT_NOTE: Record<ChatLocale, string> = {
-  en: "Here is how to reach Richard.",
-  es: "Así puedes contactar con Richard.",
+  en: "Lima, Peru (GMT-5) · Open to AI engineering roles",
+  es: "Lima, Perú (GMT-5) · Abierto a roles de ingeniería de IA",
 };
 
 /** What the site can answer, in the visitor's language. Modelled on the off-topic copy in relevance.ts. */
@@ -98,7 +102,30 @@ export const GREETING_COPY: Record<ChatLocale, string> = {
   es: "¡Hola! Puedo contarte sobre los proyectos de Richard, su experiencia profesional y sus habilidades, o cómo ponerte en contacto con él. ¿Qué te gustaría saber?",
 };
 
+const FUN_PROMPTS: ReadonlySet<string> = new Set(Object.values(CHIP_PROMPTS).map((prompts) => normalizeInput(prompts.fun)));
+
 const contactBlock = (locale: ChatLocale): AnswerBlock => ({ type: "contact_card", note: CONTACT_NOTE[locale] });
+
+/**
+ * The "fun" answer: a photo card then two sentences, written by the owner. Free of currency symbols, k-figures
+ * and denylisted words (a test runs the real guard over it).
+ */
+export const FUN_COPY: Record<ChatLocale, { title: string; paragraphs: [string, string] }> = {
+  en: {
+    title: "Peruvian Andes · Pastoruri Glacier",
+    paragraphs: [
+      "Outside of shipping AI products, I love high-altitude trekking across the Peruvian Andes. This was taken at Pastoruri Glacier, near Huaraz, at over 5,000 meters.",
+      "Getting out into the mountains, taking photos and disconnecting from screens for a weekend is my favorite way to reset before diving back into complex frontend and LLM architectures.",
+    ],
+  },
+  es: {
+    title: "Andes peruanos · Glaciar Pastoruri",
+    paragraphs: [
+      "Fuera de lanzar productos de IA, me encanta hacer trekking de altura por los Andes peruanos. Esta foto fue tomada en el glaciar Pastoruri, cerca de Huaraz, a más de 5,000 metros.",
+      "Salir a la montaña, tomar fotos y desconectarme de las pantallas un fin de semana es mi forma favorita de recargar antes de volver a arquitecturas complejas de frontend y LLM.",
+    ],
+  },
+};
 
 const CONTACT_PROMPTS: ReadonlySet<string> = new Set(
   Object.values(CHIP_PROMPTS).map((prompts) => normalizeInput(prompts.contact)),
@@ -107,6 +134,14 @@ const CONTACT_PROMPTS: ReadonlySet<string> = new Set(
 /** Deterministic, `degraded: false`, and built from the same helpers a model answer is validated with. */
 export function contactAnswer(locale: ChatLocale): ParsedAnswer {
   return { blocks: [contactBlock(locale)], degraded: false };
+}
+
+export function funAnswer(locale: ChatLocale): ParsedAnswer {
+  const { title, paragraphs } = FUN_COPY[locale];
+  return {
+    blocks: [{ type: "photo_card", title, image: "pastoruri" }, ...paragraphs.map((text) => textBlock(text))],
+    degraded: false,
+  };
 }
 
 export function greetingAnswer(locale: ChatLocale): ParsedAnswer {
@@ -118,6 +153,7 @@ export function routeInput(input: { message: string; locale: ChatLocale }): Rout
   // The prompt is matched in BOTH languages whatever the request's locale says: a visitor on the Spanish
   // site can paste the English chip text, and either way it is the same non-corpus question.
   if (CONTACT_PROMPTS.has(normalized)) return { kind: "local", answer: contactAnswer(input.locale) };
+  if (FUN_PROMPTS.has(normalized)) return { kind: "local", answer: funAnswer(input.locale) };
   if (GREETINGS.has(normalized)) return { kind: "local", answer: greetingAnswer(input.locale) };
   return { kind: "retrieve" };
 }

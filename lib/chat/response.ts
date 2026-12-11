@@ -23,14 +23,28 @@
  */
 import { z } from "zod";
 
-/** The MVP block types, in the order S5 lists them. The frontend switch is exhaustive over this. */
+/**
+ * The block types, in the order S5 lists them, then the two the owner added when he redesigned the "about
+ * me" and "fun" answers (2026-12-11): `profile_card` and `photo_card`. The frontend switch is exhaustive
+ * over this.
+ */
 export const ANSWER_BLOCK_TYPES = [
   "text",
   "project_cards",
   "skills_grid",
   "experience_timeline",
   "contact_card",
+  "profile_card",
+  "photo_card",
 ] as const;
+
+/**
+ * The photos a `photo_card` may show. A closed list, not a URL: like `contact_card`'s address, a picture is
+ * app configuration (`components/chat/images.ts` maps each id to a file), so a model can only pick one the
+ * owner put there and can never point the card at an address of its own.
+ */
+export const PHOTO_IDS = ["pastoruri"] as const;
+export type PhotoId = (typeof PHOTO_IDS)[number];
 
 export type AnswerBlockType = (typeof ANSWER_BLOCK_TYPES)[number];
 
@@ -79,12 +93,27 @@ const experienceTimelineBlockSchema = z.object({
 
 const contactCardBlockSchema = z.object({ type: z.literal("contact_card"), note: nonEmpty.optional() });
 
+// The portrait is not in the payload: the card always shows the owner's picture from app configuration.
+const profileCardBlockSchema = z.object({
+  type: z.literal("profile_card"),
+  name: nonEmpty,
+  headline: nonEmpty,
+  summary: nonEmpty,
+  tags: z.array(nonEmpty).optional(),
+  /** Paragraphs under the card, after the portrait and the summary. */
+  details: z.array(nonEmpty).optional(),
+});
+
+const photoCardBlockSchema = z.object({ type: z.literal("photo_card"), title: nonEmpty, image: z.enum(PHOTO_IDS) });
+
 export const answerBlockSchema = z.discriminatedUnion("type", [
   textBlockSchema,
   projectCardsBlockSchema,
   skillsGridBlockSchema,
   experienceTimelineBlockSchema,
   contactCardBlockSchema,
+  profileCardBlockSchema,
+  photoCardBlockSchema,
 ]);
 
 /**
