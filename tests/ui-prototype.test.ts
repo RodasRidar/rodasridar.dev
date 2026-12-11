@@ -99,8 +99,8 @@ describe("the avatar slot never renders a broken image", () => {
   });
 
   it("renders the file when there is one", () => {
-    const tree = Avatar({ src: "/images/richard-avatar.jpg", alt: "", className: "size-8" });
-    expect(elementsOf(tree).some((e) => (e.props as { src?: string }).src === "/images/richard-avatar.jpg")).toBe(true);
+    const tree = Avatar({ src: "/images/richard-avatar.webp", alt: "", className: "size-8" });
+    expect(elementsOf(tree).some((e) => (e.props as { src?: string }).src === "/images/richard-avatar.webp")).toBe(true);
     expect(elementsOf(tree).some((e) => e.type === BrandLogo)).toBe(false);
   });
 });

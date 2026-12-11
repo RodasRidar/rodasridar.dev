@@ -46,13 +46,16 @@ const docsOf = (ids: string[]): string[] => [...new Set(ids.map(docOf))];
  * It is a property of the embedding model, not of the query path: same code, same table, same k.
  */
 const KNOWN_DIVERGENCE: Partial<Record<ChipId, { en: string[]; es: string[] }>> = {
-  me: { en: ["faq", "bio"], es: ["bio"] },
+  // Re-measured 2026-12-11 after the FAQ entry on what he is deepening was reworded: the English top-2 is now two
+  // FAQ chunks (one document), Spanish still leads with `bio`. Same known divergence, one fewer document.
+  me: { en: ["faq"], es: ["bio"] },
   skills: { en: ["skills", "faq"], es: ["skills", "bio"] },
   contact: { en: ["bio", "faq"], es: ["bio"] },
 };
 
 describe.skipIf(!live)("S9: the same question is grounded on the same documents in English and Spanish", () => {
-  it.each(CHIP_IDS)("%s", async (chip) => {
+  // `fun` is answered locally (route-input.ts) and never retrieves, so there is no grounding to compare.
+  it.each(CHIP_IDS.filter((chip) => chip !== "fun"))("%s", async (chip) => {
     const client = new Client({ connectionString: process.env.DATABASE_URL_UNPOOLED });
     await client.connect();
     try {

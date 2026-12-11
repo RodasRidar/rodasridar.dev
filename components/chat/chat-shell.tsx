@@ -13,7 +13,7 @@
  * unreachable by a test, since this project's test environment is `node` with no renderer (R3-002,
  * review-7d19dd5a04bc5790). What is left here is markup and state.
  */
-import { useCallback, useEffect, useMemo, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { fetchCounter } from "../../lib/chat/client.ts";
 import type { ChatInput as Input, ChipId } from "../../lib/chat/input.ts";
 import type { ChatLocale } from "../../lib/chat/request.ts";
@@ -50,7 +50,15 @@ export function ChatShell({ locale, bookingEnabled }: { locale: ChatLocale; book
 
   const busy = state.status === "streaming";
   const onSubmitText = useCallback((text: string) => submit({ kind: "text", text }), [submit]);
-  const onPickChip = useCallback((chip: ChipId) => submit({ kind: "chip", chip }), [submit]);
+  // A chip asked once leaves the dock: the visitor sees what is left to ask, not the same five again.
+  const [asked, setAsked] = useState<readonly ChipId[]>([]);
+  const onPickChip = useCallback(
+    (chip: ChipId) => {
+      setAsked((previous) => (previous.includes(chip) ? previous : [...previous, chip]));
+      submit({ kind: "chip", chip });
+    },
+    [submit],
+  );
 
   if (isHome(state)) {
     return (
@@ -83,7 +91,7 @@ export function ChatShell({ locale, bookingEnabled }: { locale: ChatLocale; book
           without scrolling back. */}
       <div className="sticky bottom-0 z-30 w-full border-t border-border bg-background-glass backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-thread flex-col gap-xs px-md py-sm md:px-lg">
-          <Chips copy={copy} variant="pills" disabled={busy} onPick={onPickChip} />
+          <Chips copy={copy} variant="pills" disabled={busy} hidden={asked} onPick={onPickChip} />
           <ChatInput copy={copy} variant="dock" disabled={busy} onSubmit={onSubmitText} />
           <CounterLabel copy={copy} counter={state.counter} />
         </div>

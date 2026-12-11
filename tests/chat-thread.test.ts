@@ -160,6 +160,8 @@ describe("the thread's source", () => {
       ["SkillsGrid", "skills-grid"],
       ["ExperienceTimeline", "experience-timeline"],
       ["ContactCard", "contact-card"],
+      ["ProfileCard", "profile-card"],
+      ["PhotoCard", "photo-card"],
     ]) {
       expect(blocks, component).toContain(`<${component}`);
       expect(read(`components/chat/${file}.tsx`), file).toMatch(new RegExp(`export function ${component}\\b`));
@@ -170,11 +172,13 @@ describe("the thread's source", () => {
     expect(blocks).not.toMatch(/\{block\.type\}/);
   });
 
-  it("lays out the grids the design asks for: 2x2 projects, three-column skills, one column on mobile", () => {
+  it("lays out the grids the design asks for: 2x2 projects on a wide screen, skills as one column of pills", () => {
     const projects = read("components/chat/project-cards.tsx");
     const skills = read("components/chat/skills-grid.tsx");
     expect(projects).toMatch(/grid-cols-1[^"]*sm:grid-cols-2|grid-cols-1[^"]*md:grid-cols-2/);
-    expect(skills).toMatch(/grid-cols-1[^"]*sm:grid-cols-3|grid-cols-1[^"]*md:grid-cols-3/);
+    expect(skills).toMatch(/flex-col/);
+    expect(skills).not.toMatch(/grid-cols-3/);
+    expect(skills).toMatch(/rounded-pill bg-primary/);
   });
 
   // `contact_card` carries no address by design (response.ts). The owner's links live in lib/contact.ts and
