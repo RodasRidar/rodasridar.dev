@@ -9,9 +9,9 @@
  * has no alt text: the heading beside it already names the project, and the pictures show illustrative
  * dashboards and packaging that a screen reader should not read out as facts.
  *
- * `url` is optional and only ever the model's copy of a link from the corpus; the schema already rejects a
- * string that does not parse as a URL, so an `href` here is at least a URL. When there is one, the WHOLE card
- * is the link, as in the prototype; it opens in a new tab with `noreferrer` because the visitor is
+ * The link comes from `project-links.ts`, by project name, and NEVER from the answer's `url`: the model could
+ * invent an address or link a private project. When the project has one, the WHOLE card is the link, as in
+ * the prototype; it opens in a new tab with `noreferrer` because the visitor is
  * mid-conversation and the thread is state a navigation would lose. On a phone the card is the compact
  * version: no stack, the link on the heading's row.
  */
@@ -20,6 +20,7 @@ import type { AnswerBlock } from "../../lib/chat/response.ts";
 import { Icon } from "./chip-icons.tsx";
 import type { ScreenCopy } from "./copy.ts";
 import { projectImage } from "./images.ts";
+import { projectLink } from "./project-links.ts";
 
 type Project = Extract<AnswerBlock, { type: "project_cards" }>["projects"][number];
 
@@ -53,6 +54,7 @@ export function ProjectCards({ copy, projects }: { copy: ScreenCopy; projects: P
   return (
     <ul className="grid grid-cols-1 items-stretch gap-sm sm:grid-cols-2 md:gap-md">
       {projects.map((project, index) => {
+        const href = projectLink(project.name);
         const inner = (
           <>
             <Cover name={project.name} />
@@ -60,11 +62,11 @@ export function ProjectCards({ copy, projects }: { copy: ScreenCopy; projects: P
               <div className="flex flex-col gap-xxs">
                 <div className="flex items-center justify-between gap-xs">
                   <h3 className="text-button font-semibold text-ink sm:text-card-heading">{project.name}</h3>
-                  {project.url !== undefined && <ViewLink label={copy.projectLink} className="inline-flex text-micro sm:hidden" />}
+                  {href !== null && <ViewLink label={copy.projectLink} className="inline-flex text-micro sm:hidden" />}
                 </div>
                 <p className="text-caption text-pretty text-muted">{project.summary}</p>
               </div>
-              {(project.stack.length > 0 || project.url !== undefined) && (
+              {(project.stack.length > 0 || href !== null) && (
                 <div className="flex flex-col gap-sm pt-xs max-sm:hidden">
                   {project.stack.length > 0 && (
                     <ul className="flex flex-wrap gap-xxs">
@@ -75,7 +77,7 @@ export function ProjectCards({ copy, projects }: { copy: ScreenCopy; projects: P
                       ))}
                     </ul>
                   )}
-                  {project.url !== undefined && <ViewLink label={copy.projectLink} className="inline-flex text-caption" />}
+                  {href !== null && <ViewLink label={copy.projectLink} className="inline-flex text-caption" />}
                 </div>
               )}
             </div>
@@ -84,9 +86,9 @@ export function ProjectCards({ copy, projects }: { copy: ScreenCopy; projects: P
         const card = "flex h-full w-full flex-col overflow-hidden rounded-lg border border-border bg-surface text-ink shadow-sm";
         return (
           <li key={index} className="flex">
-            {project.url !== undefined ? (
+            {href !== null ? (
               <a
-                href={project.url}
+                href={href}
                 target="_blank"
                 rel="noreferrer"
                 className={`${card} transition duration-150 hover:shadow-md focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none motion-safe:hover:-translate-y-0.5`}
