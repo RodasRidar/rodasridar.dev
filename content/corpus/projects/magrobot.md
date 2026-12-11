@@ -6,7 +6,7 @@ lang: en
 updated: 2026-12-10
 ---
 
-Magrobot is a voice agent that drives Claude Code from Telegram. Richard Rodas sends a voice note in Spanish; the bot transcribes it, runs the task in the repository he chose, and answers with another voice note telling him what happened. It is a personal project at version 1.0.0 that runs only on his own Mac (macOS, Apple Silicon).
+Magrobot is a voice agent that drives Claude Code from Telegram. Richard Rodas sends a voice note in Spanish; the bot transcribes it, runs the task in the repository he chose, and answers with another voice note telling him what happened. It uses Whisper (whisper.cpp) for speech-to-text and a macOS voice for text-to-speech. It is a personal project at version 1.0.0 that runs only on his own Mac (macOS, Apple Silicon).
 
 ## Why it exists
 
@@ -22,6 +22,12 @@ Claude Code can do real work in a repository, but its interface assumes a termin
 - Relays Claude's questions when it needs a decision, and warns if the repository has uncommitted changes before starting.
 - Manages several repositories and sessions by voice or command, and survives restarts by persisting state and detecting pending tasks on startup.
 - Has a driving mode that plays pending prompts aloud.
+
+## Speech: Whisper for voice input, a macOS voice for output
+
+Magrobot is the project where Richard uses Whisper for speech recognition. Incoming Telegram voice notes are converted with ffmpeg to 16 kHz mono audio and transcribed locally by whisper.cpp, the C++ port of OpenAI's Whisper, with the multilingual `ggml-small` model forced to Spanish. Nothing is sent to a cloud speech service.
+
+For the reply, the macOS `say` command speaks a short summary in the Paulina voice (Mexican Spanish), and ffmpeg encodes it as OGG/Opus so Telegram plays it as a voice note.
 
 ## Security model
 
