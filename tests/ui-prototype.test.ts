@@ -7,6 +7,7 @@ import { BookingCta } from "../components/chat/booking-cta.tsx";
 import { BrandLogo } from "../components/chat/brand-logo.tsx";
 import { SCREEN_COPY } from "../components/chat/copy.ts";
 import { AVATAR_IMAGE, PROJECT_IMAGES, projectImage, projectSlug } from "../components/chat/images.ts";
+import { PROJECT_LINKS, projectLink } from "../components/chat/project-links.ts";
 import { SiteHeader } from "../components/chat/site-header.tsx";
 import { CHAT_LOCALES } from "../lib/chat/request.ts";
 
@@ -47,10 +48,45 @@ describe("the image map", () => {
     expect(projectSlug("AI WhatsApp Chatbots")).toBe("ai-whatsapp-chatbots");
   });
 
+  it("resolves every corpus project by its TITLE, which is the name a card carries", () => {
+    for (const file of readdirSync("content/corpus/projects")) {
+      const text = readFileSync(join("content/corpus/projects", file), "utf8");
+      const id = /^id:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+      const title = /^title:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+      expect(projectImage(title), `${file}: title "${title}"`).toBe(PROJECT_IMAGES[id]);
+    }
+  });
+
   it("resolves a known project and answers null, never a path, for an unknown one", () => {
     expect(projectImage("Magrobot")).toBe(PROJECT_IMAGES.magrobot);
     expect(projectImage("A project the owner has no picture for")).toBeNull();
     expect(projectImage("")).toBeNull();
+  });
+});
+
+describe("the project links", () => {
+  const corpusIds = readdirSync("content/corpus/projects").map((f) => f.replace(/\.md$/, "")).sort();
+  const titleOf = (id: string) => /^title:\s*(.+)$/m.exec(readFileSync(join("content/corpus/projects", `${id}.md`), "utf8"))?.[1]?.trim() ?? "";
+
+  it("is keyed by corpus project id, one entry per project", () => {
+    expect(Object.keys(PROJECT_LINKS).sort()).toEqual(corpusIds);
+  });
+
+  it("sends each public project to its own address", () => {
+    expect(projectLink(titleOf("magrolabs"))).toBe("https://magrolabs.com");
+    expect(projectLink(titleOf("4castly"))).toBe("https://4castlyai.vercel.app");
+    expect(projectLink(titleOf("magrobot"))).toBe("https://github.com/RodasRidar/magrobot");
+  });
+
+  it("never links the private chatbots project, whatever name the card carries", () => {
+    expect(projectLink(titleOf("ai-whatsapp-chatbots"))).toBeNull();
+    expect(projectLink("AI WhatsApp Chatbots")).toBeNull();
+  });
+
+  it("answers null for an unknown project and only ever https otherwise", () => {
+    expect(projectLink("A project the owner has no link for")).toBeNull();
+    expect(projectLink("")).toBeNull();
+    for (const href of Object.values(PROJECT_LINKS)) if (href !== null) expect(href.startsWith("https://")).toBe(true);
   });
 });
 

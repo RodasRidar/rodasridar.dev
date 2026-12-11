@@ -16,8 +16,8 @@ export const AVATAR_IMAGE: string | null = "/images/richard-avatar.jpg";
 
 export const PROJECT_IMAGES: Record<string, string | null> = {
   "4castly": "/images/project-4castly.jpg",
-  magrolabs: "/images/project-magrolabs.webp",
-  "ai-whatsapp-chatbots": "/images/project-ai-whatsapp-chatbots.webp",
+  magrolabs: "/images/project-magrolabs.jpeg",
+  "ai-whatsapp-chatbots": "/images/project-ai-whatsapp-chatbots.jpeg",
   magrobot: "/images/project-hermes.jpg",
 };
 
@@ -32,7 +32,24 @@ export function projectSlug(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/**
+ * Title slugs that no longer match their corpus id. A card carries the project's TITLE, so when a title is
+ * renamed without renaming the id (which keys the chunks and the evals), the slug of the title stops finding
+ * the picture. List the new title's slug here, pointing at the id. `tests/ui-prototype.test.ts` fails when a
+ * corpus title resolves to no entry.
+ */
+const TITLE_SLUG_TO_ID: Record<string, string> = {
+  "ai-agents-for-whatsapp": "ai-whatsapp-chatbots",
+};
+
+/** The corpus id a card name belongs to: its slug, or the id a renamed title still answers to. */
+export function projectId(name: string): string {
+  const slug = projectSlug(name);
+  return Object.hasOwn(TITLE_SLUG_TO_ID, slug) ? TITLE_SLUG_TO_ID[slug] : slug;
+}
+
 /** The cover file for a project name, or `null` when the map has none (the card draws its fallback cover). */
 export function projectImage(name: string): string | null {
-  return Object.hasOwn(PROJECT_IMAGES, projectSlug(name)) ? (PROJECT_IMAGES[projectSlug(name)] ?? null) : null;
+  const key = projectId(name);
+  return Object.hasOwn(PROJECT_IMAGES, key) ? (PROJECT_IMAGES[key] ?? null) : null;
 }
