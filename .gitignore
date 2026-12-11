@@ -49,3 +49,8 @@ next-env.d.ts
 
 # corpus: owner-only terms that must never be published
 /content/corpus/denylist.local.json
+
+# local tooling and internal working notes (machine-specific paths, not for the public repo)
+/.atl/
+/.claude/launch.json
+/odd/

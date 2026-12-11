@@ -73,7 +73,6 @@ export function ChatShell({ locale, bookingEnabled }: { locale: ChatLocale; book
           status={state.status}
           limit={state.limit}
           partialText={state.partialText}
-          pendingSources={state.pendingSources}
           bookingEnabled={bookingEnabled}
         />
       </main>
