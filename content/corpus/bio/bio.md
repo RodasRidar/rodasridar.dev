@@ -20,7 +20,7 @@ Since 2025 he has integrated generative AI into real products: agents with tool 
 
 ## Location and availability
 
-Based in Lima, Peru. Available immediately for a hybrid arrangement in Surquillo, Lima.
+Based in Lima, Peru.
 
 ## Education, certifications and languages
 
