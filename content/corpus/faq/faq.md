@@ -46,8 +46,8 @@ One of the hardest recent challenges related to AI was processing many files at 
 
 He used asynchronous jobs, work queues and several agent instances that shared the same context, and applied all of that knowledge to process the files correctly and produce a correct ranking of the candidates.
 
-## What is Richard learning or deepening right now?
+## What is Richard deepening right now?
 
-Richard keeps specializing in artificial intelligence: learning the fundamentals and, above all, how to apply them in AI engineering. He stays current on how to implement agentic systems and automated workflows in the most efficient way and at the highest possible quality, and above all how to keep their costs from getting too high.
+Richard is an experienced AI engineer who has shipped AI products in production since 2025, and he keeps specializing in how to apply AI in engineering. He stays current on how to implement agentic systems and automated workflows in the most efficient way and at the highest possible quality, and above all how to keep their costs from getting too high.
 
 He pairs this with architecture and cloud infrastructure for AI, on Azure and AWS.
