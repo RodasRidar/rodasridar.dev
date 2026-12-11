@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * The five chips (S6). `variant="cards"` is the home screen's large cards with icons; `variant="pills"` is
- * the chat dock's compact horizontal scroller. BOTH are mounted by `chat-shell.tsx` already: the pills shipped
- * unstyled-but-tokened in T10 so the dock worked, and T11 restyled them (smaller, one row that scrolls
- * sideways with the scrollbar hidden) rather than mounting them. The comment here
- * used to say T11 mounts the pills, which would have had T11 looking for dead code (R2-002,
- * review-7d19dd5a04bc5790). One component, two layouts, one `onPick`: a chip never has a code path of its own.
+ * The five chips (S6). `variant="inline"` is the home screen's row of icon-and-label chips (the prototype's
+ * `chip-with-icon`: one row, shadow, a hover lift, scrolling sideways when it does not fit);
+ * `variant="pills"` is the chat dock's smaller version of the same. BOTH are mounted by the shell's two
+ * states. One component, two sizes, one `onPick`: a chip never has a code path of its own.
+ *
+ * `py-xxs` on the row is room for the lift and the shadow: a box that scrolls sideways also clips vertically.
+ * The lift is `motion-safe:` so nothing moves for a visitor who asked for reduced motion. The chips' `hint`
+ * strings are no longer drawn (the prototype has none); they stay in the copy as the tooltip.
  */
 import { CHIP_IDS, type ChipId } from "../../lib/chat/input.ts";
 import { ChipIcon } from "./chip-icons.tsx";
@@ -19,43 +21,35 @@ export function Chips({
   onPick,
 }: {
   copy: ScreenCopy;
-  variant: "cards" | "pills";
+  variant: "inline" | "pills";
   disabled: boolean;
   onPick: (chip: ChipId) => void;
 }) {
-  if (variant === "pills") {
-    return (
-      <div role="group" aria-label={copy.chipsLabel} className="no-scrollbar flex gap-xs overflow-x-auto">
-        {CHIP_IDS.map((chip) => (
-          <button
-            key={chip}
-            type="button"
-            disabled={disabled}
-            onClick={() => onPick(chip)}
-            className="flex shrink-0 items-center gap-xs rounded-pill border border-border bg-surface px-sm py-xxs text-caption whitespace-nowrap text-ink transition-colors hover:border-accent disabled:opacity-40"
-          >
-            <ChipIcon chip={chip} className="size-3.5 text-accent" />
-            {copy.chips[chip].label}
-          </button>
-        ))}
-      </div>
-    );
-  }
+  const pills = variant === "pills";
   return (
-    <div className="grid w-full grid-cols-2 gap-sm sm:grid-cols-3 md:grid-cols-5">
+    <nav
+      aria-label={copy.chipsLabel}
+      className={`no-scrollbar flex w-full items-center overflow-x-auto py-xxs ${
+        pills ? "gap-xs" : "justify-start gap-xs md:justify-center md:gap-sm"
+      }`}
+    >
       {CHIP_IDS.map((chip) => (
         <button
           key={chip}
           type="button"
           disabled={disabled}
+          title={copy.chips[chip].hint}
           onClick={() => onPick(chip)}
-          className="flex flex-col items-start gap-xs rounded-lg border border-border bg-surface p-md text-left transition-colors hover:border-accent disabled:opacity-40"
+          className={`inline-flex shrink-0 items-center border border-border bg-surface whitespace-nowrap text-ink shadow-sm transition duration-150 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40 ${
+            pills
+              ? "gap-xxs rounded-pill px-sm py-xxs text-caption hover:border-accent motion-safe:enabled:hover:-translate-y-0.5"
+              : "gap-xs rounded-md px-sm py-xs text-button enabled:hover:shadow-md motion-safe:enabled:hover:-translate-y-0.5 md:px-md md:py-sm"
+          }`}
         >
-          <ChipIcon chip={chip} className="size-6 text-accent" />
-          <span className="text-card-heading text-ink">{copy.chips[chip].label}</span>
-          <span className="text-caption text-muted">{copy.chips[chip].hint}</span>
+          <ChipIcon chip={chip} className={pills ? "size-3.5 text-accent" : "size-4 text-accent"} />
+          {copy.chips[chip].label}
         </button>
       ))}
-    </div>
+    </nav>
   );
 }

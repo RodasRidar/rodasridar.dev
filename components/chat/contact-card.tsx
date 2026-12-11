@@ -13,9 +13,9 @@ import type { ScreenCopy } from "./copy.ts";
 
 export function ContactCard({ copy, note, bookingEnabled }: { copy: ScreenCopy; note?: string; bookingEnabled: boolean }) {
   return (
-    <section className="flex flex-col gap-sm rounded-lg border border-border bg-surface p-md">
+    <section className="flex flex-col gap-md rounded-xl border border-border bg-surface p-lg text-ink shadow-sm">
       <h3 className="text-card-heading text-ink">{copy.contactTitle}</h3>
-      {note !== undefined && <p className="whitespace-pre-wrap text-body text-ink-secondary">{note}</p>}
+      {note !== undefined && <p className="text-caption whitespace-pre-wrap text-muted">{note}</p>}
       <BookingCta label={copy.bookingCta} from="contact" enabled={bookingEnabled} />
     </section>
   );

@@ -30,3 +30,32 @@ export function ChipIcon({ chip, className }: { chip: ChipId; className?: string
     </svg>
   );
 }
+
+/** Inline icons the screen needs besides the five chips. Same style: 24px grid, 1.75 stroke, `currentColor`. */
+const EXTRA_PATHS = {
+  send: "M12 19V5m0 0-6 6m6-6 6 6",
+  calendar: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4",
+  external: "M7 17 17 7m0 0H8m9 0v9",
+  hand: "M18 11V6a2 2 0 0 0-4 0m0 4V4a2 2 0 0 0-4 0v6m0 .5V6a2 2 0 0 0-4 0v8m12-6a2 2 0 0 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15",
+} as const;
+
+export type ExtraIconName = keyof typeof EXTRA_PATHS;
+
+export function Icon({ name, className }: { name: ExtraIconName; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="24"
+      height="24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d={EXTRA_PATHS[name]} />
+    </svg>
+  );
+}
