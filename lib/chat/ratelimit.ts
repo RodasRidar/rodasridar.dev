@@ -210,7 +210,9 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       try {
         const { admitted, timestamps } = await within(store.admit(KEY_PREFIX + ip, now, windowMs, limit));
         return verdictFrom(admitted, timestamps, now, limit, windowMs);
-      } catch {
+      } catch (error) {
+        // The cause is logged because the verdict alone (503) cannot tell a missing table from a timeout.
+        console.error("[chat] rate limit store error:", error);
         return unavailable;
       }
     },
@@ -219,7 +221,9 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       try {
         const timestamps = await within(store.peek(KEY_PREFIX + ip, now, windowMs));
         return verdictFrom(timestamps.length < limit, timestamps, now, limit, windowMs);
-      } catch {
+      } catch (error) {
+        // The cause is logged because the verdict alone (503) cannot tell a missing table from a timeout.
+        console.error("[chat] rate limit store error:", error);
         return unavailable;
       }
     },
