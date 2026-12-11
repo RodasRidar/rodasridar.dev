@@ -15,6 +15,15 @@ const light: Record<string, string> = {
   accent: "#3B82F6",
   "accent-soft": "#EFF6FF",
   "user-bubble": "#0A0A0A",
+  "on-user-bubble": "#FFFFFF",
+  "user-bubble-border": "#0A0A0A",
+  primary: "#0A0A0A",
+  "on-primary": "#FFFFFF",
+  send: "#0A0A0A",
+  "on-send": "#FFFFFF",
+  "on-accent": "#1E1E1E",
+  "border-subtle": "#F2F2F2",
+  watermark: "#0A0A0A",
   success: "#16A34A",
   error: "#DC2626",
 };
@@ -29,7 +38,18 @@ const dark: Record<string, string> = {
   border: "#27272A",
   accent: "#3B82F6",
   "accent-soft": "#1E293B",
-  "user-bubble": "#3B82F6",
+  // The real dark screens (Stitch chat-dark) draw the user's bubble as surface-subtle with ink text and a
+  // border, not the accent blue the first token pass carried over from the palette's `dark-user-bubble`.
+  "user-bubble": "#1E1E24",
+  "on-user-bubble": "#FAFAFA",
+  "user-bubble-border": "#27272A",
+  primary: "#FAFAFA",
+  "on-primary": "#0A0A0A",
+  send: "#3B82F6",
+  "on-send": "#1E1E1E",
+  "on-accent": "#1E1E1E",
+  "border-subtle": "#1F1F23",
+  watermark: "#FAFAFA",
   success: "#4ADE80",
   error: "#F87171",
 };
@@ -99,15 +119,15 @@ describe("radius, spacing and type tokens", () => {
   const scale: Record<string, Record<string, string>> = {
     "watermark-display": { size: "220px", lh: "0.85", ls: "-8px", w: "700" },
     "hero-display": { size: "48px", lh: "1.1", ls: "-1.2px", w: "700" },
-    "hero-display-mobile": { size: "34px" },
-    "section-heading": { size: "28px", w: "600" },
-    "card-heading": { size: "18px", w: "600" },
-    "body-large": { size: "17px" },
+    "hero-display-mobile": { size: "34px", lh: "1.15", ls: "-0.8px", w: "700" },
+    "section-heading": { size: "28px", lh: "1.25", ls: "-0.5px", w: "600" },
+    "card-heading": { size: "18px", lh: "1.35", ls: "-0.2px", w: "600" },
+    "body-large": { size: "17px", lh: "1.5" },
     body: { size: "15px", lh: "1.6" },
-    button: { size: "14px", w: "500" },
-    caption: { size: "13px" },
-    "mono-label": { size: "12px", ls: "0.3px", w: "500" },
-    micro: { size: "12px" },
+    button: { size: "14px", lh: "1.4", w: "500" },
+    caption: { size: "13px", lh: "1.4" },
+    "mono-label": { size: "12px", lh: "1.4", ls: "0.3px", w: "500" },
+    micro: { size: "12px", lh: "1.4" },
   };
   for (const [name, f] of Object.entries(scale)) {
     it(`type ${name}`, () => {
@@ -132,6 +152,8 @@ describe("radius, spacing and type tokens", () => {
     expect(css).toMatch(/@keyframes blink-cursor/);
     expect(css).toMatch(/--animate-float-avatar/);
     expect(css).toMatch(/--animate-blink-cursor/);
+    expect(css).toMatch(/--animate-card-reveal/);
+    expect(css).toMatch(/--animate-typing-dot/);
   });
 });
 

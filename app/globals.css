@@ -21,6 +21,17 @@
   --theme-accent: #3B82F6;
   --theme-accent-soft: #EFF6FF;
   --theme-user-bubble: #0A0A0A;
+  --theme-on-user-bubble: #FFFFFF;
+  --theme-user-bubble-border: #0A0A0A;
+  --theme-primary: #0A0A0A;
+  --theme-on-primary: #FFFFFF;
+  --theme-send: #0A0A0A;
+  --theme-on-send: #FFFFFF;
+  --theme-on-accent: #1E1E1E;
+  --theme-border-subtle: #F2F2F2;
+  --theme-watermark: #0A0A0A;
+  --theme-glow-inner: color-mix(in srgb, #DBEAFE 70%, transparent);
+  --theme-glow-mid: color-mix(in srgb, #EDE9FE 45%, transparent);
   --theme-success: #16A34A;
   --theme-error: #DC2626;
 }
@@ -36,7 +47,18 @@
     --theme-border: #27272A;
     --theme-accent: #3B82F6;
     --theme-accent-soft: #1E293B;
-    --theme-user-bubble: #3B82F6;
+    --theme-user-bubble: #1E1E24;
+    --theme-on-user-bubble: #FAFAFA;
+    --theme-user-bubble-border: #27272A;
+    --theme-primary: #FAFAFA;
+    --theme-on-primary: #0A0A0A;
+    --theme-send: #3B82F6;
+    --theme-on-send: #1E1E1E;
+    --theme-on-accent: #1E1E1E;
+    --theme-border-subtle: #1F1F23;
+    --theme-watermark: #FAFAFA;
+    --theme-glow-inner: color-mix(in srgb, #3B82F6 14%, transparent);
+    --theme-glow-mid: color-mix(in srgb, #312E81 10%, transparent);
     --theme-success: #4ADE80;
     --theme-error: #F87171;
   }
@@ -52,7 +74,18 @@
   --theme-border: #27272A;
   --theme-accent: #3B82F6;
   --theme-accent-soft: #1E293B;
-  --theme-user-bubble: #3B82F6;
+  --theme-user-bubble: #1E1E24;
+  --theme-on-user-bubble: #FAFAFA;
+  --theme-user-bubble-border: #27272A;
+  --theme-primary: #FAFAFA;
+  --theme-on-primary: #0A0A0A;
+  --theme-send: #3B82F6;
+  --theme-on-send: #1E1E1E;
+  --theme-on-accent: #1E1E1E;
+  --theme-border-subtle: #1F1F23;
+  --theme-watermark: #FAFAFA;
+  --theme-glow-inner: color-mix(in srgb, #3B82F6 14%, transparent);
+  --theme-glow-mid: color-mix(in srgb, #312E81 10%, transparent);
   --theme-success: #4ADE80;
   --theme-error: #F87171;
 }
@@ -68,6 +101,17 @@
   --theme-accent: #3B82F6;
   --theme-accent-soft: #EFF6FF;
   --theme-user-bubble: #0A0A0A;
+  --theme-on-user-bubble: #FFFFFF;
+  --theme-user-bubble-border: #0A0A0A;
+  --theme-primary: #0A0A0A;
+  --theme-on-primary: #FFFFFF;
+  --theme-send: #0A0A0A;
+  --theme-on-send: #FFFFFF;
+  --theme-on-accent: #1E1E1E;
+  --theme-border-subtle: #F2F2F2;
+  --theme-watermark: #0A0A0A;
+  --theme-glow-inner: color-mix(in srgb, #DBEAFE 70%, transparent);
+  --theme-glow-mid: color-mix(in srgb, #EDE9FE 45%, transparent);
   --theme-success: #16A34A;
   --theme-error: #DC2626;
 }
@@ -84,6 +128,20 @@
   --color-accent: var(--theme-accent);
   --color-accent-soft: var(--theme-accent-soft);
   --color-user-bubble: var(--theme-user-bubble);
+  --color-on-user-bubble: var(--theme-on-user-bubble);
+  --color-user-bubble-border: var(--theme-user-bubble-border);
+  --color-primary: var(--theme-primary);
+  --color-on-primary: var(--theme-on-primary);
+  --color-send: var(--theme-send);
+  --color-on-send: var(--theme-on-send);
+  --color-on-accent: var(--theme-on-accent);
+  --color-border-subtle: var(--theme-border-subtle);
+  --color-watermark: var(--theme-watermark);
+  /* Translucent surfaces of the prototype (surface/85, background/90...). Tokens, not opacity modifiers,
+     because tests/design-tokens.test.ts resolves every utility against a declared token. */
+  --color-surface-glass: color-mix(in srgb, var(--theme-surface) 85%, transparent);
+  --color-background-glass: color-mix(in srgb, var(--theme-background) 90%, transparent);
+  --color-accent-ring: color-mix(in srgb, var(--theme-accent) 20%, transparent);
   --color-success: var(--theme-success);
   --color-error: var(--theme-error);
   --color-white: #fff;
@@ -110,6 +168,17 @@
   --spacing-xxl: 48px;
   --spacing-section: 64px;
 
+  /*
+   * Width tokens carry names the spacing scale does not use. A sizing utility
+   * (max-w, w, h, size...) resolves its key against the container scale and
+   * then silently falls back to the spacing scale, so a width written with a
+   * spacing key computes to 32px or less instead of a width. That bit twice.
+   * tests/sizing-tokens.test.ts fails when a sizing utility uses a spacing key.
+   */
+  --container-measure: 36rem;
+  /* The chat thread and its dock: the prototype's max-w-[720px]. */
+  --container-thread: 45rem;
+
   --text-watermark-display: 220px;
   --text-watermark-display--line-height: 0.85;
   --text-watermark-display--letter-spacing: -8px;
@@ -119,23 +188,38 @@
   --text-hero-display--letter-spacing: -1.2px;
   --text-hero-display--font-weight: 700;
   --text-hero-display-mobile: 34px;
+  --text-hero-display-mobile--line-height: 1.15;
+  --text-hero-display-mobile--letter-spacing: -0.8px;
+  --text-hero-display-mobile--font-weight: 700;
   --text-section-heading: 28px;
+  --text-section-heading--line-height: 1.25;
+  --text-section-heading--letter-spacing: -0.5px;
   --text-section-heading--font-weight: 600;
   --text-card-heading: 18px;
+  --text-card-heading--line-height: 1.35;
+  --text-card-heading--letter-spacing: -0.2px;
   --text-card-heading--font-weight: 600;
   --text-body-large: 17px;
+  --text-body-large--line-height: 1.5;
   --text-body: 15px;
   --text-body--line-height: 1.6;
   --text-button: 14px;
+  --text-button--line-height: 1.4;
   --text-button--font-weight: 500;
   --text-caption: 13px;
+  --text-caption--line-height: 1.4;
   --text-mono-label: 12px;
+  --text-mono-label--line-height: 1.4;
   --text-mono-label--letter-spacing: 0.3px;
   --text-mono-label--font-weight: 500;
   --text-micro: 12px;
+  --text-micro--line-height: 1.4;
 
   --animate-float-avatar: floatAvatar 4s ease-in-out infinite;
   --animate-blink-cursor: blink-cursor 1s steps(1) infinite;
+  --animate-wave: wave 1.4s ease-in-out 0.6s 2;
+  --animate-card-reveal: cardReveal 0.4s ease-out both;
+  --animate-typing-dot: typingBounce 1.4s infinite ease-in-out;
 
   @keyframes floatAvatar {
     0%,
@@ -144,6 +228,43 @@
     }
     50% {
       transform: translateY(-6px);
+    }
+  }
+
+  @keyframes wave {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    25% {
+      transform: rotate(16deg);
+    }
+    75% {
+      transform: rotate(-10deg);
+    }
+  }
+
+  @keyframes cardReveal {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes typingBounce {
+    0%,
+    80%,
+    100% {
+      transform: scale(0.75);
+      opacity: 0.4;
+    }
+    40% {
+      transform: scale(1);
+      opacity: 1;
     }
   }
 
@@ -159,23 +280,41 @@
   }
 }
 
-/* Radial glow behind the hero; light theme only, dark stays flat. */
+/*
+ * Radial glow behind the hero, the prototype's: a two-stop radial centred at 50% 42%. The colours are theme
+ * properties, so the light screen's blue-to-lavender and the dark screen's faint blue-to-indigo are one rule.
+ */
 @utility bg-glow {
   background-image: radial-gradient(
-    circle at 50% 0%,
-    color-mix(in srgb, var(--theme-accent) 14%, transparent),
-    transparent 60%
+    circle at 50% 42%,
+    var(--theme-glow-inner) 0%,
+    var(--theme-glow-mid) 28%,
+    transparent 68%
   );
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .bg-glow {
-    background-image: none;
-  }
+/* The corner of a user bubble nearest its sender: the prototype's `rounded-br-xs`, as a utility the token rule can resolve. */
+@utility bubble-tail {
+  border-bottom-right-radius: var(--radius-xs);
 }
 
-[data-theme="dark"] .bg-glow {
-  background-image: none;
+/* The RR logo ships in a light and a dark file; exactly one shows, by the same two paths as the colour tokens. */
+.theme-dark-only {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-light-only {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .theme-dark-only {
+    display: block;
+  }
+}
+[data-theme="dark"] .theme-light-only {
+  display: none;
+}
+[data-theme="dark"] .theme-dark-only {
+  display: block;
 }
 
 @utility no-scrollbar {
@@ -190,4 +329,19 @@ body {
   background: var(--theme-background);
   color: var(--theme-ink);
   font-family: var(--font-sans);
+}
+
+/*
+ * Reduced motion: nothing animates and nothing transitions. Movement utilities (the hover lift, the avatar
+ * float) are also written `motion-safe:`, so they do not start; this block catches the rest and keeps the
+ * final state of an entry animation (`animation: none` shows the element as laid out).
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
