@@ -16,4 +16,10 @@ AI agents for WhatsApp is a freelance project Richard Rodas worked on in 2026. H
 - MCP servers.
 - Evals to measure the accuracy and safety of the answers.
 
-A related piece of work is the WhatsApp assistant built for Magrolabs, described in that project's entry.
+## WhatsApp assistant for a labor-law firm
+
+One of these agents is a WhatsApp assistant for a labor-law firm in Lima, Peru. It talks to the people who write to the firm's WhatsApp number, answers their general questions, and takes them from the first message to a paid, confirmed consultation (asesoría) booked in Google Calendar. A human advisor validates every payment.
+
+## Related work
+
+Richard also built the WhatsApp assistant for Magrolabs, described in that project's entry.
