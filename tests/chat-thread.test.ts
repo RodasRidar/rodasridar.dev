@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ContactCard } from "../components/chat/contact-card.tsx";
 import { SCREEN_COPY } from "../components/chat/copy.ts";
 import {
   attributedDocuments,
@@ -11,6 +12,7 @@ import {
   type ShellState,
 } from "../components/chat/shell-state.ts";
 import type { ChatClientEvent } from "../lib/chat/client.ts";
+import { CONTACT_LINKS } from "../lib/contact.ts";
 import { ANSWER_LEVELS } from "../lib/chat/level.ts";
 import { ANSWER_BLOCK_TYPES } from "../lib/chat/response.ts";
 import { CHAT_LOCALES } from "../lib/chat/request.ts";
@@ -175,12 +177,24 @@ describe("the thread's source", () => {
     expect(skills).toMatch(/grid-cols-1[^"]*sm:grid-cols-3|grid-cols-1[^"]*md:grid-cols-3/);
   });
 
-  // `contact_card` carries no address by design (response.ts) and the owner has not confirmed one (S14).
-  it("invents no contact address and loads no booking script (S14, S10)", () => {
+  // `contact_card` carries no address by design (response.ts). The owner's links live in lib/contact.ts and
+  // nowhere else, so no component can invent or drift from them (S14); no booking script is ever loaded (S10).
+  it("writes no contact address in any component and loads no booking script (S14, S10)", () => {
     for (const [file, src] of all) {
       expect(src, file).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
-      expect(src, file).not.toMatch(/mailto:|cal\.com|<script|next\/script|\.js["']/i);
+      expect(src, file).not.toMatch(/cal\.com|<script|next\/script|\.js["']/i);
     }
+  });
+
+  it("renders the owner's contact links, from lib/contact.ts, in the contact card", () => {
+    const tree = JSON.stringify(ContactCard({ copy: SCREEN_COPY.en, note: "n", bookingEnabled: false }));
+    expect(CONTACT_LINKS.map((l) => l.id)).toEqual(["email", "linkedin", "github"]);
+    for (const link of CONTACT_LINKS) {
+      expect(tree, link.id).toContain(link.href);
+      expect(tree, link.id).toContain(link.text);
+    }
+    expect(read("components/chat/contact-card.tsx")).toMatch(/lib\/contact\.ts/);
+    expect(CONTACT_LINKS.every((l) => l.href.startsWith("https://") || l.href.startsWith("mailto:"))).toBe(true);
   });
 
   // T13 filled the slots T11 left. The behaviour of the CTA itself is pinned in tests/booking.test.ts.
@@ -191,12 +205,10 @@ describe("the thread's source", () => {
     expect(read("components/chat/contact-card.tsx")).not.toMatch(/data-slot="booking-cta"/);
   });
 
-  it("labels assistant answers only, in the design's label style, and only when there is a level and no degradation", () => {
-    const label = read("components/chat/level-label.tsx");
-    expect(label).toMatch(/text-mono-label/);
-    expect(thread).toMatch(/<LevelLabel/);
-    // The label sits in the assistant branch and is gated on the level being present and the answer clean.
-    expect(thread).toMatch(/!message\.degraded && message\.level/);
+  it("shows no level label and no source badges above or while writing an answer", () => {
+    expect(thread).not.toMatch(/LevelLabel|SourcesBadge|level-label|sources-badge/);
+    expect(existsSync("components/chat/level-label.tsx")).toBe(false);
+    expect(existsSync("components/chat/sources-badge.tsx")).toBe(false);
   });
 
   it("never reads a level off a block type", () => {

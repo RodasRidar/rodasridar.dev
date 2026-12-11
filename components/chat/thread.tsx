@@ -21,10 +21,8 @@ import { Avatar } from "./avatar.tsx";
 import { BlockList } from "./blocks.tsx";
 import type { ScreenCopy } from "./copy.ts";
 import { AVATAR_IMAGE } from "./images.ts";
-import { LevelLabel } from "./level-label.tsx";
 import { LimitCard } from "./limit-card.tsx";
 import type { ChatMessage, ChatStatus } from "./shell-state.ts";
-import { SourcesBadge } from "./sources-badge.tsx";
 
 /** The blinking cursor of S4. Decorative: the `thinking` text carries the meaning for a screen reader. */
 function Cursor() {
@@ -56,12 +54,6 @@ function AnswerView({ message, copy, bookingEnabled }: { message: AssistantMessa
     <div className={ROW}>
       {PORTRAIT}
       <div className={COLUMN}>
-        {((!message.degraded && message.level) || message.sources.length > 0) && (
-          <div className="flex flex-wrap items-center gap-xs">
-            {!message.degraded && message.level && <LevelLabel copy={copy} level={message.level} />}
-            <SourcesBadge copy={copy} ids={message.sources} />
-          </div>
-        )}
         <BlockList blocks={message.blocks} copy={copy} bookingEnabled={bookingEnabled} />
         {message.degraded && <p className="text-caption text-muted">{copy.degradedNotice}</p>}
       </div>
@@ -89,7 +81,6 @@ export function Thread({
   status,
   limit,
   partialText,
-  pendingSources,
   bookingEnabled,
 }: {
   copy: ScreenCopy;
@@ -97,7 +88,6 @@ export function Thread({
   status: ChatStatus;
   limit: LimitState | null;
   partialText: string | undefined;
-  pendingSources: string[];
   bookingEnabled: boolean;
 }) {
   const turns = turnsOf(messages);
@@ -121,10 +111,7 @@ export function Thread({
                 <article className={ROW}>
                   {PORTRAIT}
                   <div className={COLUMN}>
-                    <div className="flex flex-wrap items-center gap-xs">
-                      <SourcesBadge copy={copy} ids={pendingSources} />
-                      <span className="font-mono text-micro text-muted">{copy.thinking}…</span>
-                    </div>
+                    <span className="font-mono text-micro text-muted">{copy.thinking}…</span>
                     <p className="text-body text-pretty whitespace-pre-wrap text-ink">
                       {partialText}
                       {partialText === undefined ? <TypingDots /> : <Cursor />}
