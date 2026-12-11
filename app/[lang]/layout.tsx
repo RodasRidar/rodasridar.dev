@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { LanguageSwitcher } from "../../components/chat/language-switcher.tsx";
+import { SiteHeader } from "../../components/chat/site-header.tsx";
+import { getBookingUrl } from "../../lib/booking/url.ts";
 import { PAGE_METADATA, resolveLocale } from "../../components/chat/copy.ts";
 import { CHAT_LOCALES } from "../../lib/chat/request.ts";
 import "../globals.css";
@@ -40,8 +42,10 @@ export default async function RootLayout({ children, params }: LayoutProps<"/[la
       lang={locale}
       className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        <LanguageSwitcher locale={locale} />
+      <body className="group/body relative flex min-h-full flex-col">
+        <SiteHeader locale={locale} bookingEnabled={getBookingUrl() !== undefined}>
+          <LanguageSwitcher locale={locale} />
+        </SiteHeader>
         {children}
       </body>
     </html>
