@@ -13,7 +13,7 @@ export function SourcesBadge({ copy, ids }: { copy: ScreenCopy; ids: readonly st
   const documents = attributedDocuments(ids);
   if (documents.length === 0) return null;
   return (
-    <p className="text-mono-label text-muted">
+    <p className="w-fit rounded-pill bg-accent-soft px-xs py-xxs font-mono text-micro text-ink">
       {copy.sourcesPrefix}: {documents.join(", ")}
     </p>
   );
