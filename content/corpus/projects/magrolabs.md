@@ -10,7 +10,7 @@ Magrolabs (magrolabs.com) is an online store for premium sports supplements in P
 
 ## Storefront
 
-The storefront is the frontend of the platform: an Angular 21 application with prerendering and SSR, Tailwind CSS 3, deployed on Vercel.
+The e-commerce storefront is built with Next.js and the admin panel is built with Angular. The storefront is the customer-facing frontend of the platform.
 
 - Catalog and product pages for creatine in 100 g, 250 g and 3 kg presentations.
 - One-time purchase or monthly subscription, with a bag, checkout and payment through Flow, a payment gateway.
@@ -29,13 +29,4 @@ Richard also implemented an AI assistant for WhatsApp with RAG, to answer freque
 
 - It is not the backend. Orders, users, subscriptions, blog and reviews live in the Magrolabs API, which the storefront only consumes.
 - It does not process payments: it redirects to Flow and receives the return, and the backend receives the payment confirmation.
-- It has no admin panel; blog content is published from outside the repository.
-- It does not run a Node server in production: the Vercel deployment is static, with prerendered pages and two small serverless functions that turn Flow's POST return into a redirect.
-- It stores no secrets; its environment files hold only public configuration.
-
-## Engineering practices
-
-- Standalone components and signals, with Vitest unit tests and Playwright end-to-end tests.
-- ESLint, Prettier and Husky with lint-staged, and a CI pipeline that runs lint, format, typecheck, build and tests on every pull request.
-- Semantic Tailwind tokens only, so dark mode works everywhere.
-- Two environments: `develop` for development and `main` for production.
+- It has no admin features of its own: the admin panel is a separate Angular application, and blog content is published from outside the storefront.
